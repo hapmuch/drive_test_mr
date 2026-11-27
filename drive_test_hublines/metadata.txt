@@ -1,0 +1,15 @@
+[general]
+name=Drive Test Link Tools
+qgisMinimumVersion=3.22
+qgisMaximumVersion=4.99
+description=Interactive route or hotspot capture with MR selection, hub lines and scratch-layer run logging.
+version=1.0.0
+author=QGIS Drive Test Automation
+email=local@example.invalid
+about=Draw ad hoc routes or pick hotspot coordinates, buffer them, select MR points, and create one hub line per MR measurement. Results stay in session-only memory layers with full run provenance; nothing is written to disk.
+tracker=https://github.com/hapmuch/drive_test_mr/issues
+repository=https://github.com/hapmuch/drive_test_mr
+license=GPL-3
+tags=hub lines,drive test,MR,buffer,route,hotspot,automation
+experimental=False
+deprecated=False

@@ -1,0 +1,19 @@
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# QGIS / OS clutter
+*.qgd
+*.qgz~
+*.zip
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Local test data and recordings (not part of the plugin)
+*.csv
+*.mp4
+*.db
+*.docx
+*.pdf
+result test.*

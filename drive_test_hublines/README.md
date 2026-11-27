@@ -1,0 +1,110 @@
+# Drive Test Link Tools
+
+QGIS plugin that automates the manual workflow. Current version: **1.0.0**.
+
+1. Draw an ad hoc route (with panning mid-capture), or pick/type a hotspot coordinate.
+2. Buffer it by a user-supplied width in **metres or yards**.
+3. Select MR points intersecting the corridor or circle.
+4. Create **one line per MR measurement** from the matching SITE coordinate to the MR point.
+5. Append everything to **temporary in-memory scratch layers** with full run provenance. No result GeoPackage is created.
+
+## Install
+
+1. Run `deploy_plugin.bat` in this folder, or copy `drive_test_hublines` into:
+   `%APPDATA%\QGIS\QGIS3\profiles\default\python\plugins\`
+2. Restart QGIS.
+3. Enable **Drive Test Link Tools** in `Plugins → Manage and Install Plugins → Installed`.
+4. Open the right-side dock panel from `Plugins → Drive Test Link Tools`. The panel has its own vertical scroll area and fills the available dock height, like QGIS's other dock panels.
+
+## Before you start
+
+- SITE and MR data must already be loaded in QGIS from GeoPackage layers.
+- SITE must have longitude/latitude fields (defaults: `Longitude`, `Latitude`).
+- MR may be a point layer, or a layer with lon/lat fields (defaults: `Longitude`, `Latitude`).
+
+## Using the panel
+
+1. **Sources**
+   - Choose SITE and MR layers.
+   - Confirm field comboboxes:
+     - SITE cell field → `Cellname`
+     - MR cell field → `Cell Name`
+     - SITE ID field → `SiteID` (or `Dummy4` / `Dummy5` if preferred)
+   - The MR lon/lat combos are only a fallback when MR geometry is missing.
+
+2. **Buffer and CRS**
+   - Enter width and unit (`m` or `yd`).
+   - Working CRS:
+     - `Auto UTM` — computes UTM from the route only, so a very wide MR layer cannot select a distant UTM zone (your data resolves to EPSG:32749).
+     - `Project CRS` — only valid if the project CRS is projected/metric.
+     - `Custom EPSG` — enter a projected EPSG code.
+   - The label shows the resolved CRS.
+
+3. **Route capture**
+   - Click **New route**. The name is prefilled `Route 1`, `Route 2`, …
+   - Click vertices. The temporary line is solid red with small red vertex dots. Pan with **middle mouse**, arrow keys, or Space+drag, then keep clicking.
+   - Right-click, double-click, or press **Finish && run** to end the route.
+   - **Backspace / Delete** removes the last vertex; **Escape** cancels.
+   - **Run immediately on finish** is on by default. Every finish/re-run creates a **new run**, while `route_name` stays stable.
+
+4. **Hotspot circle**
+   - The name is prefilled `Hotspot 1`, `Hotspot 2`, …
+   - One coordinate textbox takes two numbers separated by a comma.
+   - Coordinate order defaults to `Lat, Lon`; switch to `Lon, Lat` if needed. The textbox label and placeholder change, and existing coordinates are reordered for you.
+   - Click **Pick on map**, then click once on the map. The coordinate textbox is filled, the previous map tool is restored, and you press **Create hotspot circle** when ready.
+   - You can also type WGS84 coordinates directly, for example `-6.9555000, 108.5765000`.
+   - **Create hotspot circle** uses the buffer width/unit and working CRS from section 2. It creates the circle, selects MR points inside it, and creates **SITE-to-MR hub lines** by matching the MR cell to the SITE cell, exactly like a route run.
+   - Results are added to QGIS as temporary memory layers. Nothing is written to disk. Save them manually from QGIS if you want to keep them.
+
+## Scratch result layers
+
+Append-only memory layers with a fixed schema:
+
+| Layer | Contents |
+|---|---|
+| `Routes` | One row per drawn route (`route_uid`, `route_name`, `created_at`, `source_crs`) |
+| `HubLines` | One line per MR measurement, tagged with `run_id` / `route_name` |
+| `MR_Selected` | MR points used in each run |
+| `Corridors` | One dissolved buffer polygon per route run |
+| `Hotspots` | One buffered circle polygon per hotspot run |
+| `RunLog` | Per-run counts, units, CRS, status, notes |
+
+There is no sidecar file. The scratch layers use the project CRS as their storage CRS and stay valid for all runs in the current QGIS session.
+
+## Project layer tree
+
+Each run date creates a group named `Drive test DD-MMM-YYYY` at the top of the layer tree, above the selected input layers, for example:
+
+```text
+Drive test 27-Nov-2026
+  |--> Routes
+  |--> Route 1     (filtered copy of HubLines)
+  |--> Hotspot 1   (filtered copy of HubLines)
+  |--> HubLines
+  |--> MR_Selected
+  |--> Corridors
+  |--> Hotspots
+  |--> RunLog
+```
+
+`Route 1` / `Hotspot 1` entries are subset views of the single scratch `HubLines` layer — no data duplication.
+
+## Speed note
+
+For large MR layers the provider applies a rectangle filter before features are read, so a 4 GB point GeoPackage is not scanned just to find a 10 m corridor or hotspot circle. SITE polygon geometry is skipped entirely because hubs come from longitude/latitude fields. Transforms are built once, hub points are pre-projected once, and output features are appended in 1,000-feature batches instead of being accumulated in memory. The map canvas is frozen during writes and registration, then refreshed once. The dock panel shows `Processing… please wait.`, disables the run buttons, and pumps Qt events periodically.
+
+## Validation
+
+`smoke_test_core.py` in this folder runs the core against `SITE DATA.csv` and `MR DATA.csv` headlessly using the same scratch store as the plugin. With a test route it produced 1,677 lines for a 500 m buffer and 623 more for a second 300 yd run, appended into one set of scratch layers with two `RunLog` rows. Live 10 m runs against the production data produced 70 and then 233 hub lines with zero unmatched MR points. No result files are created.
+
+## QGIS 4 compatibility
+
+The plugin is designed for both QGIS 3.x (Qt5/PyQt5) and QGIS 4.x (Qt6/PyQt6):
+
+- `metadata.txt` declares `qgisMaximumVersion=4.99`.
+- `QAction` is imported from `QtGui` on Qt6 and `QtWidgets` on Qt5.
+- All Qt enums use scoped forms (`Qt.DockWidgetArea.RightDockWidgetArea`, etc.) with legacy fallbacks.
+- Field types use `QMetaType.Type.*` on Qt6 and `QVariant.*` on Qt5 via `core/compat.py`.
+- QGIS enums moved to `Qgis.*` are resolved with fallbacks for older QGIS 3 releases.
+
+The installed QGIS used for local validation was 3.44.15; a final smoke test under a QGIS 4.x installation is still recommended before production use.
