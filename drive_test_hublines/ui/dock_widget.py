@@ -107,7 +107,7 @@ class HubLinesDockWidget(QDockWidget):
         self.buffer_spin = QDoubleSpinBox()
         self.buffer_spin.setDecimals(3)
         self.buffer_spin.setRange(0.001, 100000.0)
-        self.buffer_spin.setValue(500.0)
+        self.buffer_spin.setValue(15.0)
         self.buffer_spin.setSuffix("")
 
         self.unit_combo = QComboBox()
@@ -451,19 +451,28 @@ class HubLinesDockWidget(QDockWidget):
 
     @staticmethod
     def _fill_field_combo(combo, layer, candidates):
+        previous = combo.currentText()
         combo.clear()
         if layer is None:
             return
         names = [field.name() for field in layer.fields()]
         for name in names:
             combo.addItem(name)
+
+        index = combo.findText(previous)
+        if previous and index >= 0:
+            combo.setCurrentIndex(index)
+            return
+
         preferred = None
         for candidate in candidates:
             preferred = find_field(layer, [candidate])
             if preferred:
                 break
         if preferred:
-            combo.setCurrentIndex(combo.findText(preferred))
+            index = combo.findText(preferred)
+            if index >= 0:
+                combo.setCurrentIndex(index)
 
     # ------------------------------------------------------------------
     # Slots
