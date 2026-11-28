@@ -112,6 +112,7 @@ SCHEMAS = {
             ("avg_distance_m", FIELD_DOUBLE),
             ("created_at", FIELD_STRING),
             ("site_id", FIELD_STRING),
+            ("bad_trigger", FIELD_STRING),
         ],
     },
     "FocusArea": {

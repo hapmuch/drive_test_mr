@@ -56,6 +56,7 @@ class DriveTestHubLinesPlugin:
     def initGui(self):
         icon = QIcon(ICON_PATH)
         self.dock = HubLinesDockWidget(self.iface.mainWindow())
+        self.dock.set_map_canvas(self.canvas)
         self.dock.setWindowTitle("Drive Test Link Tools")
         self.dock.setWindowIcon(icon)
 

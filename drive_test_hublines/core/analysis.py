@@ -267,9 +267,17 @@ def _load_rows(
         rsrp = _as_float(feature["rsrp"])
         rsrq = _as_float(feature["rsrq"])
         distance = _as_float(feature["distance_m"])
-        bad = (rsrp is not None and rsrp < float(settings["rsrp_bad"])) or (
-            rsrq is not None and rsrq < float(settings["rsrq_bad"])
-        )
+        rsrp_bad = rsrp is not None and rsrp < float(settings["rsrp_bad"])
+        rsrq_bad = rsrq is not None and rsrq < float(settings["rsrq_bad"])
+        bad = rsrp_bad or rsrq_bad
+        if rsrp_bad and rsrq_bad:
+            trigger = "RSRP & RSRQ"
+        elif rsrp_bad:
+            trigger = "RSRP"
+        elif rsrq_bad:
+            trigger = "RSRQ"
+        else:
+            trigger = ""
 
         rows.append(
             {
@@ -285,6 +293,9 @@ def _load_rows(
                 "distance_m": distance,
                 "weight": weight,
                 "bad": bool(bad),
+                "bad_rsrp": rsrp_bad,
+                "bad_rsrq": rsrq_bad,
+                "trigger": trigger,
                 "point": point,
             }
         )
@@ -393,6 +404,17 @@ def _bad_spots(store, rows, settings, project, scope, focus_geom):
             by_site.items(), key=lambda item: (-item[1], item[0])
         )[0][0]
 
+        trigger_rsrp = any(row["bad_rsrp"] for row in bad_rows)
+        trigger_rsrq = any(row["bad_rsrq"] for row in bad_rows)
+        if trigger_rsrp and trigger_rsrq:
+            bad_trigger = "RSRP & RSRQ"
+        elif trigger_rsrp:
+            bad_trigger = "RSRP"
+        elif trigger_rsrq:
+            bad_trigger = "RSRQ"
+        else:
+            bad_trigger = ""
+
         rsrp_stats = _weighted_stats(
             [(row["rsrp"], row["weight"]) for row in bad_rows]
         )
@@ -419,6 +441,7 @@ def _bad_spots(store, rows, settings, project, scope, focus_geom):
             distance_stats["avg"],
             created_at,
             dominant_site,
+            bad_trigger,
         ]
         features.append({"geometry": geometry, "values": values})
 

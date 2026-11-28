@@ -62,11 +62,11 @@ QGIS plugin that automates the manual workflow. Current version: **1.0.0**.
    - All KPIs are weighted by `mr_count`. Rows with `mr_count ≤ Exclude MR count` are skipped (default `0`).
    - Defaults from the QML category ramps are embedded: bad means `RSRP < -110 dBm` or `RSRQ < -16 dB`; both thresholds can be edited.
    - **Distance display** is `Auto` (follows the buffer unit), `m / km`, or `yd / mi`. Distances are always stored in metres in `distance_m`; display switches from `m` to `km` at 1000 m and from `yd` to `mi` at 1760 yd.
-   - Sub-tabs: **Summary** (weighted totals/averages), **Signals & distance** (RSRP/RSRQ bands plus SITE-to-MR distance statistics and distance bands), **Dominant cells** (per SITE ID and `mr_cell`), and **Bad spots** (20 m grid cells whose bad weight meets the minimum, with the dominant SITE ID).
+   - Sub-tabs: **Summary** (weighted totals/averages), **Signals & distance** (RSRP/RSRQ bands plus SITE-to-MR distance statistics and distance bands), **Dominant cells** (per SITE ID and `mr_cell`), and **Bad spots** (20 m grid cells whose bad weight meets the minimum, with the dominant SITE ID and a **Bad trigger** of `RSRP`, `RSRQ`, or `RSRP & RSRQ`).
    - Every table column is sortable; numeric columns sort numerically even when they display units or percentages. Wide tables keep their own horizontal scrollbar; the outer Analysis panel does not add a second one, and its settings controls shrink with the dock instead of being clipped.
    - In **Signals & distance**, drag the vertical splitters to resize the RSRP, RSRQ, and distance sections.
    - RSRP/RSRQ band labels and signal value cells use the exact QML category colours from `RSRP Category MOCN_New Range.qml` and `RSRQ Category MOCN.qml`.
-   - **Export to Excel** writes all current tables to one `.xlsx` workbook, including the QML cell colours and a Settings/Scope sheet. If a focus area is active, the workbook contains the focused results only.
+   - **Export to Excel** writes all current tables to one `.xlsx` workbook, including the QML cell colours and a Settings/Scope sheet. A **Map** sheet embeds a snapshot of the current QGIS map canvas extent, with extent coordinates, CRS, and scale; the Drive Test dock is excluded from the image. If a focus area is active, the workbook contains the focused results only.
    - **Focus** draws a rectangle or polygon over the MR results, or optionally uses the current QGIS selection on `MR_Selected`. Drawing a focus area automatically recalculates all analysis tables. The previous map tool is restored when drawing finishes, when it is cancelled with Escape/right-click, or when the focus is cleared.
 
 ## Scratch result layers
@@ -81,7 +81,7 @@ Append-only memory layers with a fixed schema:
 | `Corridors` | One dissolved buffer polygon per route run |
 | `Hotspots` | One buffered circle polygon per hotspot run |
 | `RunLog` | Per-run counts, units, CRS, status, notes |
-| `BadSpots` | Recomputed bad-spot grid polygons from the latest analysis, including `site_id` |
+| `BadSpots` | Recomputed bad-spot grid polygons from the latest analysis, including `site_id` and `bad_trigger` |
 | `FocusArea` | Current focus polygon, if one was drawn |
 
 There is no sidecar file. The scratch layers use the project CRS as their storage CRS and stay valid for all runs in the current QGIS session.

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime
+from io import BytesIO
 
+from qgis.PyQt.QtCore import QBuffer
 from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtWidgets import (
     QCheckBox,
@@ -123,6 +125,7 @@ class HubLinesDockWidget(QDockWidget):
         self._hotspot_order = "Lat, Lon"
         self._last_result = None
         self._analysis_display = "m/km"
+        self.canvas = None
 
         self._build_ui()
         self._connect_signals()
@@ -446,6 +449,7 @@ class HubLinesDockWidget(QDockWidget):
                 "Total",
                 "Bad",
                 "Bad %",
+                "Bad trigger",
                 "Worst RSRP",
                 "Worst RSRQ",
                 "Dominant cell",
@@ -670,6 +674,10 @@ class HubLinesDockWidget(QDockWidget):
     def log_message(self, message):
         stamp = datetime.now().strftime("%H:%M:%S")
         self.log.append("[{}] {}".format(stamp, message))
+
+    def set_map_canvas(self, canvas):
+        """Give the dock access to the map canvas for the Excel Map sheet."""
+        self.canvas = canvas
 
     def values(self):
         values = {
@@ -937,6 +945,7 @@ class HubLinesDockWidget(QDockWidget):
                     format_weight(spot[5]),
                     format_weight(spot[6]),
                     "{:.1f}%".format(spot[7]),
+                    spot[14] if len(spot) > 14 else "",
                     "--" if spot[8] is None else "{:.0f}".format(spot[8]),
                     "--" if spot[9] is None else "{:.0f}".format(spot[9]),
                     spot[10],
@@ -947,12 +956,49 @@ class HubLinesDockWidget(QDockWidget):
             bad_values[(index, 3)] = spot[5]
             bad_values[(index, 4)] = spot[6]
             bad_values[(index, 5)] = spot[7]
-            bad_values[(index, 6)] = spot[8]
-            bad_values[(index, 7)] = spot[9]
-            bad_values[(index, 9)] = spot[11]
-            bad_colors[(index, 6)] = category_color("rsrp", spot[8])
-            bad_colors[(index, 7)] = category_color("rsrq", spot[9])
+            bad_values[(index, 7)] = spot[8]
+            bad_values[(index, 8)] = spot[9]
+            bad_values[(index, 10)] = spot[11]
+            bad_colors[(index, 7)] = category_color("rsrp", spot[8])
+            bad_colors[(index, 8)] = category_color("rsrq", spot[9])
         self._fill_rows(self.bad_table, bad_rows, bad_values, bad_colors)
+
+    def _map_extent_rows(self):
+        """Describe the extent shown by the map canvas at export time."""
+        if self.canvas is None:
+            return [("Source", "Map canvas unavailable")]
+        try:
+            rect = self.canvas.extent()
+            crs = QgsProject.instance().crs()
+            return [
+                ("Source", "Current QGIS map canvas; Drive Test dock excluded"),
+                ("CRS", crs.authid() or crs.description() or "Unknown"),
+                ("Scale", "1:{:,.0f}".format(self.canvas.scale())),
+                ("X minimum", rect.xMinimum()),
+                ("X maximum", rect.xMaximum()),
+                ("Y minimum", rect.yMinimum()),
+                ("Y maximum", rect.yMaximum()),
+                ("Captured at", datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+            ]
+        except Exception:
+            return [("Source", "Map extent unavailable")]
+
+    def _map_image_bytes(self):
+        """Return a PNG snapshot of the map canvas only, without the dock."""
+        if self.canvas is None:
+            return None
+        try:
+            pixmap = self.canvas.grab()
+            if pixmap.isNull():
+                return None
+            buffer = QBuffer()
+            mode_owner = getattr(QBuffer, "OpenModeFlag", QBuffer)
+            buffer.open(mode_owner.ReadWrite)
+            if not pixmap.save(buffer, "PNG"):
+                return None
+            return bytes(buffer.data())
+        except Exception:
+            return None
 
     def _export_analysis_clicked(self):
         if self._last_result is None:
@@ -1046,6 +1092,33 @@ class HubLinesDockWidget(QDockWidget):
         settings_sheet.column_dimensions["A"].width = 28
         settings_sheet.column_dimensions["B"].width = 24
         settings_sheet.freeze_panes = "A2"
+
+        map_sheet = workbook.create_sheet("Map")
+        map_sheet.append(["Map extent", "Value"])
+        for label, value in self._map_extent_rows():
+            map_sheet.append([label, value])
+        map_sheet["A1"].font = Font(bold=True)
+        map_sheet["B1"].font = Font(bold=True)
+        map_sheet.column_dimensions["A"].width = 24
+        map_sheet.column_dimensions["B"].width = 52
+        for row in range(5, 9):
+            map_sheet.cell(row=row, column=2).number_format = "0.000000"
+
+        image_bytes = self._map_image_bytes()
+        if image_bytes:
+            from openpyxl.drawing.image import Image as ExcelImage
+
+            image = ExcelImage(BytesIO(image_bytes))
+            scale = min(
+                1.0,
+                1000.0 / float(image.width or 1),
+                560.0 / float(image.height or 1),
+            )
+            image.width = int((image.width or 1) * scale)
+            image.height = int((image.height or 1) * scale)
+            map_sheet.add_image(image, "D2")
+        else:
+            map_sheet["A11"] = "Map image unavailable; extent metadata only."
 
         workbook.save(path)
         return path
