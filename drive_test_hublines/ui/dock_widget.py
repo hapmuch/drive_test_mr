@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDockWidget,
     QDoubleSpinBox,
+    QFileDialog,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
@@ -26,9 +28,34 @@ from qgis.PyQt.QtWidgets import (
 )
 from qgis.core import QgsProject, QgsVectorLayer
 
-from ..core.analysis import format_distance, format_weight
-from ..core.compat import DOCK_ALLOWED_SIDES
+from ..core.analysis import (
+    category_color,
+    format_distance,
+    format_weight,
+)
+from ..core.compat import DOCK_ALLOWED_SIDES, SORT_ASCENDING
 from ..core.utils import find_field
+
+
+class AnalysisTableWidgetItem(QTableWidgetItem):
+    """Table cell that sorts by a numeric value instead of its display text."""
+
+    def __init__(self, text, sort_value=None, color=None):
+        super().__init__(str(text))
+        self._sort_value = sort_value
+        self._analysis_color = tuple(color) if color is not None else None
+        if color is not None:
+            self.setBackground(QColor(*color))
+
+    def __lt__(self, other):
+        mine = self._sort_value
+        theirs = getattr(other, "_sort_value", None)
+        if mine is not None and theirs is not None:
+            try:
+                return float(mine) < float(theirs)
+            except (TypeError, ValueError):
+                pass
+        return super().__lt__(other)
 
 
 class HubLinesDockWidget(QDockWidget):
@@ -79,6 +106,8 @@ class HubLinesDockWidget(QDockWidget):
         self._focus_active = False
         self._busy = False
         self._hotspot_order = "Lat, Lon"
+        self._last_result = None
+        self._analysis_display = "m/km"
 
         self._build_ui()
         self._connect_signals()
@@ -282,6 +311,11 @@ class HubLinesDockWidget(QDockWidget):
         self.min_bad_spin.setValue(1.0)
 
         self.recalculate_button = QPushButton("Recalculate analysis")
+        self.export_button = QPushButton("Export all analysis tables to Excel")
+        self.export_button.setToolTip(
+            "Export every analysis table to one .xlsx workbook. If a focus "
+            "area is active, only the focused results are exported."
+        )
         self.analysis_status = QLabel("No analysis yet.")
 
         form.addRow("Scope", self.scope_combo)
@@ -293,6 +327,7 @@ class HubLinesDockWidget(QDockWidget):
         form.addRow("Bad-spot grid size", self.grid_spin)
         form.addRow("Min bad weight per cell", self.min_bad_spin)
         form.addRow(self.recalculate_button)
+        form.addRow(self.export_button)
         form.addRow(self.analysis_status)
         root.addWidget(settings_box)
 
@@ -313,8 +348,18 @@ class HubLinesDockWidget(QDockWidget):
         signals_layout.addWidget(QLabel("RSRQ categories (weighted by mr_count)"))
         self.rsrq_table = self._new_table(["RSRQ band", "MR weight", "Share %"])
         signals_layout.addWidget(self.rsrq_table)
+        signals_layout.addWidget(
+            QLabel("SITE-to-MR distance (weighted by mr_count)")
+        )
+        self.distance_stats_table = self._new_table(["Statistic", "Value"])
+        signals_layout.addWidget(self.distance_stats_table)
+        self.distance_bands_table = self._new_table(
+            ["Distance band", "MR weight", "Share %"]
+        )
+        signals_layout.addWidget(self.distance_bands_table)
         self.distance_note = QLabel(
-            "Distances are stored in metres; km/mi switching is automatic."
+            "Distance bands use canonical metres. Values above use the "
+            "selected display unit (m/km, yd/mi, or Auto from the buffer unit)."
         )
         signals_layout.addWidget(self.distance_note)
         self.analysis_tabs.addTab(signals_tab, "Signals & distance")
@@ -323,6 +368,7 @@ class HubLinesDockWidget(QDockWidget):
         cells_layout = QVBoxLayout(cells_tab)
         self.cells_table = self._new_table(
             [
+                "SITE ID",
                 "MR cell",
                 "MR weight",
                 "Share %",
@@ -341,6 +387,7 @@ class HubLinesDockWidget(QDockWidget):
             [
                 "Run",
                 "Route",
+                "SITE ID",
                 "Total",
                 "Bad",
                 "Bad %",
@@ -386,7 +433,9 @@ class HubLinesDockWidget(QDockWidget):
         table = QTableWidget(0, len(headers))
         table.setHorizontalHeaderLabels(headers)
         table.horizontalHeader().setStretchLastSection(True)
+        table.horizontalHeader().setSectionsClickable(True)
         table.setAlternatingRowColors(True)
+        table.setSortingEnabled(True)
         return table
 
     def _connect_signals(self):
@@ -412,6 +461,7 @@ class HubLinesDockWidget(QDockWidget):
         self.create_hotspot_button.clicked.connect(self._create_hotspot_clicked)
 
         self.recalculate_button.clicked.connect(self._recalculate_requested)
+        self.export_button.clicked.connect(self._export_analysis_clicked)
         self.rect_focus_button.clicked.connect(self._focus_rectangle_clicked)
         self.polygon_focus_button.clicked.connect(self._focus_polygon_clicked)
         self.clear_focus_button.clicked.connect(self._clear_focus_clicked)
@@ -627,19 +677,34 @@ class HubLinesDockWidget(QDockWidget):
         self.analysis_status.setText(str(text or ""))
 
     @staticmethod
-    def _fill_rows(table, rows):
+    def _fill_rows(table, rows, values=None, colors=None):
+        """Fill a table; values/colour maps are keyed by (row, column)."""
+        table.setSortingEnabled(False)
         table.setRowCount(0)
-        for row in rows:
-            index = table.rowCount()
-            table.insertRow(index)
+        values = values or {}
+        colors = colors or {}
+        for row_index, row in enumerate(rows):
+            table.insertRow(row_index)
             for column, value in enumerate(row):
-                table.setItem(index, column, QTableWidgetItem(str(value)))
+                key = (row_index, column)
+                table.setItem(
+                    row_index,
+                    column,
+                    AnalysisTableWidgetItem(
+                        value, values.get(key), colors.get(key)
+                    ),
+                )
+        table.resizeRowsToContents()
+        table.horizontalHeader().setSortIndicator(-1, SORT_ASCENDING)
+        table.setSortingEnabled(True)
 
     def set_analysis_results(self, result):
+        self._last_result = result
         settings = result.get("settings", {})
         display = settings.get("display_unit", "Auto")
         if str(display).strip().lower().startswith("auto"):
             display = "yd/mi" if self.unit_combo.currentText() == "yd" else "m/km"
+        self._analysis_display = display
 
         summary = result.get("summary", {})
         total = summary.get("mr_weight", 0.0) or 0.0
@@ -656,71 +721,273 @@ class HubLinesDockWidget(QDockWidget):
         rsrp = summary.get("rsrp") or {}
         rsrq = summary.get("rsrq") or {}
         distance = summary.get("distance") or {}
-        summary_rows = [
-            ("Scope", result.get("scope", "All runs")),
-            ("Hub lines", summary.get("lines", 0)),
-            ("MR weight", format_weight(total)),
-            ("Bad MR weight", format_weight(summary.get("bad_weight", 0.0))),
-            ("Bad %", "{:.1f}%".format(summary.get("bad_pct", 0.0))),
-            ("RSRP avg (dBm)", stat_text(rsrp)),
-            ("RSRP min (dBm)", stat_text(rsrp, "min", 0)),
-            ("RSRP max (dBm)", stat_text(rsrp, "max", 0)),
-            ("RSRQ avg (dB)", stat_text(rsrq)),
-            ("RSRQ min (dB)", stat_text(rsrq, "min", 0)),
-            ("RSRQ max (dB)", stat_text(rsrq, "max", 0)),
-            ("Distance avg", distance_text(distance)),
-            ("Distance min", distance_text(distance, "min")),
-            ("Distance max", distance_text(distance, "max")),
+
+        summary_data = [
+            ("Scope", result.get("scope", "All runs"), None, None),
+            ("Hub lines", summary.get("lines", 0), summary.get("lines", 0), None),
+            ("SITE IDs", summary.get("site_ids", 0), summary.get("site_ids", 0), None),
+            ("MR weight", format_weight(total), total, None),
+            (
+                "Bad MR weight",
+                format_weight(summary.get("bad_weight", 0.0)),
+                summary.get("bad_weight", 0.0),
+                None,
+            ),
+            (
+                "Bad %",
+                "{:.1f}%".format(summary.get("bad_pct", 0.0)),
+                summary.get("bad_pct", 0.0),
+                None,
+            ),
+            (
+                "RSRP avg (dBm)",
+                stat_text(rsrp),
+                rsrp.get("avg"),
+                category_color("rsrp", rsrp.get("avg")),
+            ),
+            (
+                "RSRP min (dBm)",
+                stat_text(rsrp, "min", 0),
+                rsrp.get("min"),
+                category_color("rsrp", rsrp.get("min")),
+            ),
+            (
+                "RSRP max (dBm)",
+                stat_text(rsrp, "max", 0),
+                rsrp.get("max"),
+                category_color("rsrp", rsrp.get("max")),
+            ),
+            (
+                "RSRQ avg (dB)",
+                stat_text(rsrq),
+                rsrq.get("avg"),
+                category_color("rsrq", rsrq.get("avg")),
+            ),
+            (
+                "RSRQ min (dB)",
+                stat_text(rsrq, "min", 0),
+                rsrq.get("min"),
+                category_color("rsrq", rsrq.get("min")),
+            ),
+            (
+                "RSRQ max (dB)",
+                stat_text(rsrq, "max", 0),
+                rsrq.get("max"),
+                category_color("rsrq", rsrq.get("max")),
+            ),
+            ("Distance avg", distance_text(distance), distance.get("avg"), None),
+            ("Distance min", distance_text(distance, "min"), distance.get("min"), None),
+            ("Distance P50", distance_text(distance, "p50"), distance.get("p50"), None),
+            ("Distance P90", distance_text(distance, "p90"), distance.get("p90"), None),
+            ("Distance max", distance_text(distance, "max"), distance.get("max"), None),
         ]
-        self._fill_rows(self.summary_table, summary_rows)
+        self._fill_rows(
+            self.summary_table,
+            [(label, text) for label, text, _, _ in summary_data],
+            values={(index, 1): value for index, (_, _, value, _) in enumerate(summary_data) if value is not None},
+            colors={(index, 1): color for index, (_, _, _, color) in enumerate(summary_data) if color is not None},
+        )
 
-        def bin_rows(items):
-            return [
-                (
-                    item["label"],
-                    format_weight(item["weight"]),
-                    "{:.1f}%".format(
-                        (100.0 * item["weight"] / total) if total else 0.0
-                    ),
+        def bin_rows(items, kind=None):
+            rows = []
+            values = {}
+            colors = {}
+            for index, item in enumerate(items):
+                rows.append(
+                    (
+                        item["label"],
+                        format_weight(item["weight"]),
+                        "{:.1f}%".format(
+                            (100.0 * item["weight"] / total) if total else 0.0
+                        ),
+                    )
                 )
-                for item in items
-            ]
+                values[(index, 0)] = item["lower"]
+                values[(index, 1)] = item["weight"]
+                values[(index, 2)] = (
+                    (100.0 * item["weight"] / total) if total else 0.0
+                )
+                if kind:
+                    colors[(index, 0)] = category_color(kind, item["lower"])
+            return rows, values, colors
 
-        self._fill_rows(self.rsrp_table, bin_rows(result.get("rsrp_bins", [])))
-        self._fill_rows(self.rsrq_table, bin_rows(result.get("rsrq_bins", [])))
+        for table, key, kind in (
+            (self.rsrp_table, "rsrp_bins", "rsrp"),
+            (self.rsrq_table, "rsrq_bins", "rsrq"),
+            (self.distance_bands_table, "distance_bins", None),
+        ):
+            rows, values, colors = bin_rows(result.get(key, []), kind)
+            self._fill_rows(table, rows, values, colors)
+
+        distance_data = [
+            ("Min", distance_text(distance, "min"), distance.get("min")),
+            ("P50", distance_text(distance, "p50"), distance.get("p50")),
+            ("Avg", distance_text(distance), distance.get("avg")),
+            ("P90", distance_text(distance, "p90"), distance.get("p90")),
+            ("Max", distance_text(distance, "max"), distance.get("max")),
+        ]
+        self._fill_rows(
+            self.distance_stats_table,
+            [(label, text) for label, text, _ in distance_data],
+            values={(index, 1): value for index, (_, _, value) in enumerate(distance_data) if value is not None},
+        )
 
         cell_rows = []
-        for cell in result.get("cells", []):
+        cell_values = {}
+        cell_colors = {}
+        for index, cell in enumerate(result.get("cells", [])):
+            rsrp_avg = (cell.get("rsrp") or {}).get("avg")
+            rsrq_avg = (cell.get("rsrq") or {}).get("avg")
+            distance_avg = (cell.get("distance") or {}).get("avg")
             cell_rows.append(
                 (
+                    cell.get("site_id", "(blank)"),
                     cell["mr_cell"],
                     format_weight(cell["weight"]),
                     "{:.1f}%".format(cell["share_pct"]),
                     stat_text(cell.get("rsrp")),
                     stat_text(cell.get("rsrq")),
                     "{:.1f}%".format(cell["bad_pct"]),
-                    format_distance((cell.get("distance") or {}).get("avg"), display),
+                    format_distance(distance_avg, display),
                 )
             )
-        self._fill_rows(self.cells_table, cell_rows)
+            cell_values[(index, 2)] = cell["weight"]
+            cell_values[(index, 3)] = cell["share_pct"]
+            cell_values[(index, 4)] = rsrp_avg
+            cell_values[(index, 5)] = rsrq_avg
+            cell_values[(index, 6)] = cell["bad_pct"]
+            cell_values[(index, 7)] = distance_avg
+            cell_colors[(index, 4)] = category_color("rsrp", rsrp_avg)
+            cell_colors[(index, 5)] = category_color("rsrq", rsrq_avg)
+        self._fill_rows(
+            self.cells_table, cell_rows, cell_values, cell_colors
+        )
 
         bad_rows = []
-        for feature in result.get("bad_spots", []):
-            values = feature["values"]
+        bad_values = {}
+        bad_colors = {}
+        for index, feature in enumerate(result.get("bad_spots", [])):
+            spot = feature["values"]
             bad_rows.append(
                 (
-                    values[0],
-                    values[1],
-                    format_weight(values[5]),
-                    format_weight(values[6]),
-                    "{:.1f}%".format(values[7]),
-                    "--" if values[8] is None else "{:.0f}".format(values[8]),
-                    "--" if values[9] is None else "{:.0f}".format(values[9]),
-                    values[10],
-                    format_distance(values[11], display),
+                    spot[0],
+                    spot[1],
+                    spot[13] if len(spot) > 13 else "(blank)",
+                    format_weight(spot[5]),
+                    format_weight(spot[6]),
+                    "{:.1f}%".format(spot[7]),
+                    "--" if spot[8] is None else "{:.0f}".format(spot[8]),
+                    "--" if spot[9] is None else "{:.0f}".format(spot[9]),
+                    spot[10],
+                    format_distance(spot[11], display),
                 )
             )
-        self._fill_rows(self.bad_table, bad_rows)
+            bad_values[(index, 0)] = spot[0]
+            bad_values[(index, 3)] = spot[5]
+            bad_values[(index, 4)] = spot[6]
+            bad_values[(index, 5)] = spot[7]
+            bad_values[(index, 6)] = spot[8]
+            bad_values[(index, 7)] = spot[9]
+            bad_values[(index, 9)] = spot[11]
+            bad_colors[(index, 6)] = category_color("rsrp", spot[8])
+            bad_colors[(index, 7)] = category_color("rsrq", spot[9])
+        self._fill_rows(self.bad_table, bad_rows, bad_values, bad_colors)
+
+    def _export_analysis_clicked(self):
+        if self._last_result is None:
+            self.log_message("Run or recalculate an analysis before exporting.")
+            return
+        default_name = "drive_test_analysis_{}.xlsx".format(
+            datetime.now().strftime("%Y%m%d")
+        )
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export analysis to Excel",
+            default_name,
+            "Excel workbook (*.xlsx)",
+        )
+        if not path:
+            return
+        path = str(path)
+        if not path.lower().endswith(".xlsx"):
+            path += ".xlsx"
+        try:
+            self.write_analysis_workbook(path)
+            self.log_message("Analysis exported to: {}".format(path))
+        except Exception as error:
+            self.log_message("Excel export failed: {}".format(error))
+
+    def write_analysis_workbook(self, path):
+        """Write every current analysis table to one .xlsx workbook."""
+        try:
+            from openpyxl import Workbook
+            from openpyxl.styles import Alignment, Font, PatternFill
+            from openpyxl.utils import get_column_letter
+        except ImportError as error:
+            raise RuntimeError("openpyxl is required for Excel export") from error
+
+        workbook = Workbook()
+        workbook.remove(workbook.active)
+        sheets = [
+            ("Summary", self.summary_table),
+            ("RSRP bands", self.rsrp_table),
+            ("RSRQ bands", self.rsrq_table),
+            ("Distance stats", self.distance_stats_table),
+            ("Distance bands", self.distance_bands_table),
+            ("Dominant cells", self.cells_table),
+            ("Bad spots", self.bad_table),
+        ]
+        for name, table in sheets:
+            sheet = workbook.create_sheet(name)
+            widths = []
+            for column in range(table.columnCount()):
+                header = table.horizontalHeaderItem(column)
+                title = header.text() if header else "Column {}".format(column + 1)
+                widths.append(len(title))
+                cell = sheet.cell(row=1, column=column + 1, value=title)
+                cell.font = Font(bold=True)
+                cell.alignment = Alignment(horizontal="center")
+            for row in range(table.rowCount()):
+                for column in range(table.columnCount()):
+                    item = table.item(row, column)
+                    text = item.text() if item is not None else ""
+                    cell = sheet.cell(row=row + 2, column=column + 1, value=text)
+                    color = getattr(item, "_analysis_color", None)
+                    if color:
+                        cell.fill = PatternFill(
+                            "solid",
+                            fgColor="FF{:02X}{:02X}{:02X}".format(*color),
+                        )
+                    widths[column] = max(widths[column], len(text))
+            for column, width in enumerate(widths, start=1):
+                sheet.column_dimensions[get_column_letter(column)].width = min(
+                    max(width + 2, 10), 60
+                )
+            sheet.freeze_panes = "A2"
+
+        settings_sheet = workbook.create_sheet("Settings")
+        settings_sheet.append(["Setting", "Value"])
+        result = self._last_result or {}
+        settings = result.get("settings", {})
+        setting_rows = [
+            ("Scope", result.get("scope", "")),
+            ("Focus area active", "Yes" if self._focus_active else "No"),
+            ("Distance display", self._analysis_display),
+            ("Exclude MR count ≤", settings.get("exclude_mr_count")),
+            ("RSRP bad if <", settings.get("rsrp_bad")),
+            ("RSRQ bad if <", settings.get("rsrq_bad")),
+            ("Bad-spot grid size (m)", settings.get("grid_size_m")),
+            ("Min bad weight per cell", settings.get("min_bad_weight")),
+            ("Exported at", datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+        ]
+        for label, value in setting_rows:
+            settings_sheet.append([label, value])
+        settings_sheet.column_dimensions["A"].width = 28
+        settings_sheet.column_dimensions["B"].width = 24
+        settings_sheet.freeze_panes = "A2"
+
+        workbook.save(path)
+        return path
 
     def _recalculate_requested(self):
         if self.on_recalculate_analysis:

@@ -111,6 +111,7 @@ KEY_ESCAPE = qt_enum("Key", "Key_Escape", "Key_Escape")
 KEY_BACKSPACE = qt_enum("Key", "Key_Backspace", "Key_Backspace")
 KEY_DELETE = qt_enum("Key", "Key_Delete", "Key_Delete")
 PEN_SOLID_LINE = qt_enum("PenStyle", "SolidLine", "SolidLine")
+SORT_ASCENDING = qt_enum("SortOrder", "AscendingOrder", "AscendingOrder")
 
 # QGIS enums (many moved from Qgs* classes to Qgis in 3.30+ / QGIS 4).
 DISTANCE_METERS = enum_value(

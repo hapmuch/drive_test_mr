@@ -47,6 +47,32 @@ RSRQ_BINS = [
     (-10.0, -3.0, "-10 to -3"),
 ]
 
+DISTANCE_BINS = [
+    (0.0, 50.0, "0 to 50 m"),
+    (50.0, 100.0, "50 to 100 m"),
+    (100.0, 250.0, "100 to 250 m"),
+    (250.0, 500.0, "250 to 500 m"),
+    (500.0, 1000.0, "500 to 1000 m"),
+    (1000.0, float("inf"), ">= 1000 m"),
+]
+
+# Exact RGB values from the QML category ramps supplied with the drive-test data.
+RSRP_COLORS = [
+    (239, 7, 50),
+    (231, 194, 8),
+    (227, 231, 4),
+    (73, 231, 15),
+    (40, 26, 231),
+]
+
+RSRQ_COLORS = [
+    (255, 13, 0),
+    (252, 171, 0),
+    (251, 255, 0),
+    (0, 255, 0),
+    (0, 0, 255),
+]
+
 
 def resolved_display_unit(setting):
     """Resolve 'Auto' from the buffer unit chosen in section 2."""
@@ -91,6 +117,15 @@ def format_weight(value):
     return "{:.1f}".format(number)
 
 
+def category_color(kind, value):
+    """Return the QML category RGB tuple for an RSRP/RSRQ value."""
+    is_rsrp = str(kind or "").strip().lower().startswith("rsrp")
+    bins = RSRP_BINS if is_rsrp else RSRQ_BINS
+    colors = RSRP_COLORS if is_rsrp else RSRQ_COLORS
+    index = _bin_index(value, bins)
+    return colors[index] if index is not None else None
+
+
 def _as_float(value):
     try:
         number = float(value)
@@ -111,12 +146,32 @@ def _weighted_stats(pairs):
             continue
         valid.append((float(value), float(weight)))
     if not valid:
-        return {"avg": None, "min": None, "max": None, "weight": 0.0}
+        return {
+            "avg": None,
+            "min": None,
+            "max": None,
+            "p50": None,
+            "p90": None,
+            "weight": 0.0,
+        }
     total = sum(weight for _, weight in valid)
+    ordered = sorted(valid)
+
+    def percentile(fraction):
+        target = fraction * total
+        running = 0.0
+        for value, weight in ordered:
+            running += weight
+            if running >= target:
+                return value
+        return ordered[-1][0]
+
     return {
         "avg": sum(value * weight for value, weight in valid) / total,
-        "min": min(value for value, _ in valid),
-        "max": max(value for value, _ in valid),
+        "min": ordered[0][0],
+        "max": ordered[-1][0],
+        "p50": percentile(0.5),
+        "p90": percentile(0.9),
         "weight": total,
     }
 
@@ -221,6 +276,7 @@ def _load_rows(
                 "run_id": _as_int(feature["run_id"], 0),
                 "route_name": str(feature["route_name"] or ""),
                 "run_date": str(feature["run_date"] or ""),
+                "site_id": str(feature["site_id"] or "") or "(blank)",
                 "working_epsg": str(feature["working_epsg"] or ""),
                 "mr_fid": _as_int(feature["mr_fid"], -1),
                 "mr_cell": str(feature["mr_cell"] or "") or "(blank)",
@@ -240,6 +296,7 @@ def _summary(rows):
     bad = sum(row["weight"] for row in rows if row["bad"])
     return {
         "lines": len(rows),
+        "site_ids": len({row["site_id"] for row in rows}),
         "mr_weight": total,
         "bad_weight": bad,
         "bad_pct": (100.0 * bad / total) if total else 0.0,
@@ -255,14 +312,15 @@ def _dominant_cells(rows):
     total = sum(row["weight"] for row in rows)
     grouped = defaultdict(list)
     for row in rows:
-        grouped[row["mr_cell"]].append(row)
+        grouped[(row["site_id"], row["mr_cell"])].append(row)
 
     cells = []
-    for cell, group in grouped.items():
+    for (site_id, cell), group in grouped.items():
         weight = sum(row["weight"] for row in group)
         bad = sum(row["weight"] for row in group if row["bad"])
         cells.append(
             {
+                "site_id": site_id,
                 "mr_cell": cell,
                 "weight": weight,
                 "share_pct": (100.0 * weight / total) if total else 0.0,
@@ -279,7 +337,7 @@ def _dominant_cells(rows):
                 ),
             }
         )
-    cells.sort(key=lambda item: (-item["weight"], item["mr_cell"]))
+    cells.sort(key=lambda item: (-item["weight"], item["site_id"], item["mr_cell"]))
     return cells
 
 
@@ -326,9 +384,14 @@ def _bad_spots(store, rows, settings, project, scope, focus_geom):
 
         total_weight = sum(row["weight"] for row in group)
         by_cell = defaultdict(float)
+        by_site = defaultdict(float)
         for row in bad_rows:
             by_cell[row["mr_cell"]] += row["weight"]
+            by_site[row["site_id"]] += row["weight"]
         dominant = sorted(by_cell.items(), key=lambda item: (-item[1], item[0]))[0][0]
+        dominant_site = sorted(
+            by_site.items(), key=lambda item: (-item[1], item[0])
+        )[0][0]
 
         rsrp_stats = _weighted_stats(
             [(row["rsrp"], row["weight"]) for row in bad_rows]
@@ -355,6 +418,7 @@ def _bad_spots(store, rows, settings, project, scope, focus_geom):
             dominant,
             distance_stats["avg"],
             created_at,
+            dominant_site,
         ]
         features.append({"geometry": geometry, "values": values})
 
@@ -398,6 +462,7 @@ def analyse(
         "summary": _summary(rows),
         "rsrp_bins": _bin_rows(RSRP_BINS, rows, "rsrp"),
         "rsrq_bins": _bin_rows(RSRQ_BINS, rows, "rsrq"),
+        "distance_bins": _bin_rows(DISTANCE_BINS, rows, "distance_m"),
         "cells": _dominant_cells(rows),
         "bad_spots": [],
     }

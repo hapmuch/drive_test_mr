@@ -62,7 +62,10 @@ QGIS plugin that automates the manual workflow. Current version: **1.0.0**.
    - All KPIs are weighted by `mr_count`. Rows with `mr_count ≤ Exclude MR count` are skipped (default `0`).
    - Defaults from the QML category ramps are embedded: bad means `RSRP < -110 dBm` or `RSRQ < -16 dB`; both thresholds can be edited.
    - **Distance display** is `Auto` (follows the buffer unit), `m / km`, or `yd / mi`. Distances are always stored in metres in `distance_m`; display switches from `m` to `km` at 1000 m and from `yd` to `mi` at 1760 yd.
-   - Sub-tabs: **Summary** (weighted totals/averages), **Signals & distance** (RSRP/RSRQ bands matching the QML ranges), **Dominant cells** (per `mr_cell`), and **Bad spots** (20 m grid cells whose bad weight meets the minimum).
+   - Sub-tabs: **Summary** (weighted totals/averages), **Signals & distance** (RSRP/RSRQ bands plus SITE-to-MR distance statistics and distance bands), **Dominant cells** (per SITE ID and `mr_cell`), and **Bad spots** (20 m grid cells whose bad weight meets the minimum, with the dominant SITE ID).
+   - Every table column is sortable; numeric columns sort numerically even when they display units or percentages.
+   - RSRP/RSRQ band labels and signal value cells use the exact QML category colours from `RSRP Category MOCN_New Range.qml` and `RSRQ Category MOCN.qml`.
+   - **Export all analysis tables to Excel** writes all current tables to one `.xlsx` workbook, including the QML cell colours and a Settings/Scope sheet. If a focus area is active, the workbook contains the focused results only.
    - **Focus** draws a rectangle or polygon over the MR results, or optionally uses the current QGIS selection on `MR_Selected`. Drawing a focus area automatically recalculates all analysis tables. The previous map tool is restored when drawing finishes, when it is cancelled with Escape/right-click, or when the focus is cleared.
 
 ## Scratch result layers
@@ -77,7 +80,7 @@ Append-only memory layers with a fixed schema:
 | `Corridors` | One dissolved buffer polygon per route run |
 | `Hotspots` | One buffered circle polygon per hotspot run |
 | `RunLog` | Per-run counts, units, CRS, status, notes |
-| `BadSpots` | Recomputed bad-spot grid polygons from the latest analysis |
+| `BadSpots` | Recomputed bad-spot grid polygons from the latest analysis, including `site_id` |
 | `FocusArea` | Current focus polygon, if one was drawn |
 
 There is no sidecar file. The scratch layers use the project CRS as their storage CRS and stay valid for all runs in the current QGIS session.
@@ -108,7 +111,7 @@ For large MR layers the provider applies a rectangle filter before features are 
 
 ## Validation
 
-`smoke_test_core.py` in this folder runs the core against `SITE DATA.csv` and `MR DATA.csv` headlessly using the same scratch store as the plugin. With a test route it produced 1,677 lines for a 500 m buffer and 623 more for a second 300 yd run, appended into one set of scratch layers with two `RunLog` rows. Live 10 m runs against the production data produced 70 and then 233 hub lines with zero unmatched MR points. A separate headless analysis test checks the distance boundaries, weighted bad counts, MR-count exclusion, RSRP/RSRQ bands, dominant cells, the 20 m bad-spot grid, and focus filtering. No result files are created.
+`smoke_test_core.py` in this folder runs the core against `SITE DATA.csv` and `MR DATA.csv` headlessly using the same scratch store as the plugin. With a test route it produced 1,677 lines for a 500 m buffer and 623 more for a second 300 yd run, appended into one set of scratch layers with two `RunLog` rows. Live 10 m runs against the production data produced 70 and then 233 hub lines with zero unmatched MR points. Separate headless tests check the distance boundaries, weighted bad counts, MR-count exclusion, RSRP/RSRQ bands, dominant cells, the 20 m bad-spot grid, focus filtering, SITE ID grouping, weighted distance statistics, QML cell colours, sortable columns, and Excel workbook export. No result files are created by the plugin.
 
 ## QGIS 4 compatibility
 
