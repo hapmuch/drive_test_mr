@@ -150,9 +150,7 @@ class DriveTestHubLinesPlugin:
             self.project, self.canvas.mapSettings().destinationCrs()
         )
         self.processor = HubLineProcessor(self.store, self.project)
-        self.dock.set_next_route_name(
-            "Route {}".format(self.store.next_route_number())
-        )
+        self.dock.set_next_route_name(self.store.normalized_route_name(""))
         self.dock.set_next_hotspot_name(
             "Hotspot {}".format(self.store.next_hotspot_number())
         )
@@ -195,13 +193,18 @@ class DriveTestHubLinesPlugin:
             return
 
         self.ensure_store()
+
+        route_name = self.store.normalized_route_name(values.get("route_name"))
+        values["route_name"] = route_name
+        self.dock.set_next_route_name(route_name)
+
         self.previous_map_tool = self.canvas.mapTool()
         self.canvas.setMapTool(self.route_tool)
         self.dock.set_capture_active(True)
         self.dock.set_vertex_count(0)
         self.dock.log_message(
             "Digitising {}. Click vertices; pan with middle mouse; right-click, "
-            "double-click, or press Finish && run.".format(values["route_name"])
+            "double-click, or press Finish && run.".format(route_name)
         )
 
     def finish_route(self):
@@ -237,9 +240,8 @@ class DriveTestHubLinesPlugin:
             values = self.dock.values()
             self.ensure_store()
 
-            route_name = values.get("route_name") or "Route {}".format(
-                self.store.next_route_number()
-            )
+            route_name = self.store.normalized_route_name(values.get("route_name"))
+            values["route_name"] = route_name
             route_uid = self.store.new_route_uid()
             created_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             try:
@@ -253,7 +255,7 @@ class DriveTestHubLinesPlugin:
             self.last_route_uid = route_uid
             self.last_route_name = route_name
             self.dock.set_next_route_name(
-                "Route {}".format(self.store.next_route_number())
+                self.store.next_route_name_after(route_name)
             )
 
             if values.get("run_immediately", True):

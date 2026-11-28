@@ -180,6 +180,69 @@ class ScratchStore:
                 numbers.append(int(match.group(1)))
         return (max(numbers) + 1) if numbers else 1
 
+    @staticmethod
+    def split_route_name(name) -> tuple:
+        """Return ``(prefix, number)`` for a name ending in digits."""
+        text = str(name or "").strip()
+        match = re.search(r"(\d+)\s*$", text)
+        if match:
+            return text[: match.start()], int(match.group(1))
+        return text, None
+
+    def route_name_exists(self, name) -> bool:
+        target = str(name or "").strip().lower()
+        for feature in self.layer("Routes").getFeatures():
+            if str(feature["route_name"] or "").strip().lower() == target:
+                return True
+        return False
+
+    def next_number_for_prefix(self, prefix) -> int:
+        prefix = str(prefix or "")
+        if not prefix.strip():
+            prefix = "Route "
+        pattern = re.compile(r"^{}(\d+)\s*$".format(re.escape(prefix)), re.I)
+        numbers = []
+        for feature in self.layer("Routes").getFeatures():
+            match = pattern.match(str(feature["route_name"] or ""))
+            if match:
+                numbers.append(int(match.group(1)))
+        return (max(numbers) + 1) if numbers else 1
+
+    def normalized_route_name(self, name) -> str:
+        """Turn the typed name into the next unique name for that prefix."""
+        text = str(name or "").strip()
+        if not text:
+            prefix, number = "Route ", None
+        else:
+            prefix, number = self.split_route_name(text)
+            if not prefix.strip():
+                prefix, number = "Route ", None
+
+        if number is None:
+            number = self.next_number_for_prefix(prefix)
+        else:
+            candidate = prefix + str(number)
+            while self.route_name_exists(candidate):
+                number += 1
+                candidate = prefix + str(number)
+        return prefix + str(number)
+
+    def next_route_name_after(self, name) -> str:
+        """Return the next name in the same series as ``name``."""
+        prefix, number = self.split_route_name(name)
+        if not prefix.strip():
+            prefix = "Route "
+        if number is None:
+            number = self.next_number_for_prefix(prefix)
+        else:
+            number += 1
+
+        candidate = prefix + str(number)
+        while self.route_name_exists(candidate):
+            number += 1
+            candidate = prefix + str(number)
+        return candidate
+
     def next_run_id(self) -> int:
         highest = 0
         for feature in self.layer("RunLog").getFeatures():

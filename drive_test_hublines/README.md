@@ -41,11 +41,12 @@ QGIS plugin that automates the manual workflow. Current version: **1.0.0**.
    - The label shows the resolved CRS.
 
 3. **Route capture**
-   - Click **New route**. The name is prefilled `Route 1`, `Route 2`, …
+   - Click **New route**. On a fresh QGIS session the name is prefilled `Route 1`, then `Route 2`, …
+   - If you type your own name, for example `VIP`, it is numbered `VIP1`, `VIP2`, `VIP3`, … for each new route. The default `Route` series is unchanged until you replace it.
    - Click vertices. The temporary line is solid red with small red vertex dots. Pan with **middle mouse**, arrow keys, or Space+drag, then keep clicking.
    - Right-click, double-click, or press **Finish && run** to end the route.
    - **Backspace / Delete** removes the last vertex; **Escape** cancels.
-   - **Run immediately on finish** is on by default. Every finish/re-run creates a **new run**, while `route_name` stays stable.
+   - **Run immediately on finish** is on by default. Every finish/re-run creates a **new run**, while `route_name` stays stable for that route.
 
 4. **Hotspot circle**
    - The name is prefilled `Hotspot 1`, `Hotspot 2`, …
