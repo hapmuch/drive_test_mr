@@ -382,14 +382,14 @@ class HubLinesDockWidget(QDockWidget):
             section.setMinimumHeight(minimum_height)
             return section
 
-        self.rsrp_table = self._new_table(["RSRP band", "MR weight", "Share %"])
-        self.rsrq_table = self._new_table(["RSRQ band", "MR weight", "Share %"])
+        self.rsrp_table = self._new_table(["RSRP range", "MR weight", "Share %"])
+        self.rsrq_table = self._new_table(["RSRQ range", "MR weight", "Share %"])
         self.distance_stats_table = self._new_table(["Statistic", "Value"])
         self.distance_bands_table = self._new_table(
-            ["Distance band", "MR weight", "Share %"]
+            ["Distance range", "MR weight", "Share %"]
         )
         self.distance_note = QLabel(
-            "Distance bands use canonical metres. Values above use the "
+            "Distance ranges use canonical metres. Values above use the "
             "selected display unit (m/km, yd/mi, or Auto from the buffer unit)."
         )
 
@@ -407,12 +407,12 @@ class HubLinesDockWidget(QDockWidget):
 
         self.signals_splitter.addWidget(
             signal_section(
-                "RSRP categories (weighted by mr_count)", self.rsrp_table, 110
+                "RSRP ranges (weighted by mr_count)", self.rsrp_table, 110
             )
         )
         self.signals_splitter.addWidget(
             signal_section(
-                "RSRQ categories (weighted by mr_count)", self.rsrq_table, 110
+                "RSRQ ranges (weighted by mr_count)", self.rsrq_table, 110
             )
         )
         self.signals_splitter.addWidget(distance_section)
@@ -1037,10 +1037,10 @@ class HubLinesDockWidget(QDockWidget):
         workbook.remove(workbook.active)
         sheets = [
             ("Summary", self.summary_table),
-            ("RSRP bands", self.rsrp_table),
-            ("RSRQ bands", self.rsrq_table),
+            ("RSRP ranges", self.rsrp_table),
+            ("RSRQ ranges", self.rsrq_table),
             ("Distance stats", self.distance_stats_table),
-            ("Distance bands", self.distance_bands_table),
+            ("Distance ranges", self.distance_bands_table),
             ("Dominant cells", self.cells_table),
             ("Bad spots", self.bad_table),
         ]

@@ -62,10 +62,10 @@ QGIS plugin that automates the manual workflow. Current version: **1.0.0**.
    - All KPIs are weighted by `mr_count`. Rows with `mr_count ≤ Exclude MR count` are skipped (default `0`).
    - Defaults from the QML category ramps are embedded: bad means `RSRP < -110 dBm` or `RSRQ < -16 dB`; both thresholds can be edited.
    - **Distance display** is `Auto` (follows the buffer unit), `m / km`, or `yd / mi`. Distances are always stored in metres in `distance_m`; display switches from `m` to `km` at 1000 m and from `yd` to `mi` at 1760 yd.
-   - Sub-tabs: **Summary** (weighted totals/averages), **Signals & distance** (RSRP/RSRQ bands plus SITE-to-MR distance statistics and distance bands), **Dominant cells** (per SITE ID and `mr_cell`), and **Bad spots** (20 m grid cells whose bad weight meets the minimum, with the dominant SITE ID and a **Bad trigger** of `RSRP`, `RSRQ`, or `RSRP & RSRQ`).
+   - Sub-tabs: **Summary** (weighted totals/averages), **Signals & distance** (RSRP/RSRQ ranges plus SITE-to-MR distance statistics and distance ranges), **Dominant cells** (per SITE ID and `mr_cell`), and **Bad spots** (20 m grid cells whose bad weight meets the minimum, with the dominant SITE ID and a **Bad trigger** of `RSRP`, `RSRQ`, or `RSRP & RSRQ`).
    - Every table column is sortable; numeric columns sort numerically even when they display units or percentages. Wide tables keep their own horizontal scrollbar; the outer Analysis panel does not add a second one, and its settings controls shrink with the dock instead of being clipped.
    - In **Signals & distance**, drag the vertical splitters to resize the RSRP, RSRQ, and distance sections.
-   - RSRP/RSRQ band labels and signal value cells use the exact QML category colours from `RSRP Category MOCN_New Range.qml` and `RSRQ Category MOCN.qml`.
+   - RSRP/RSRQ range labels and signal value cells use the exact QML category colours from `RSRP Category MOCN_New Range.qml` and `RSRQ Category MOCN.qml`.
    - **Export to Excel** writes all current tables to one `.xlsx` workbook, including the QML cell colours and a Settings/Scope sheet. A **Map** sheet embeds a snapshot of the current QGIS map canvas extent, with extent coordinates, CRS, and scale; the Drive Test dock is excluded from the image. If a focus area is active, the workbook contains the focused results only.
    - **Focus** draws a rectangle or polygon over the MR results, or optionally uses the current QGIS selection on `MR_Selected`. Drawing a focus area automatically recalculates all analysis tables. The previous map tool is restored when drawing finishes, when it is cancelled with Escape/right-click, or when the focus is cleared.
 
@@ -112,7 +112,7 @@ For large MR layers the provider applies a rectangle filter before features are 
 
 ## Validation
 
-`smoke_test_core.py` in this folder runs the core against `SITE DATA.csv` and `MR DATA.csv` headlessly using the same scratch store as the plugin. With a test route it produced 1,677 lines for a 500 m buffer and 623 more for a second 300 yd run, appended into one set of scratch layers with two `RunLog` rows. Live 10 m runs against the production data produced 70 and then 233 hub lines with zero unmatched MR points. Separate headless tests check the distance boundaries, weighted bad counts, MR-count exclusion, RSRP/RSRQ bands, dominant cells, the 20 m bad-spot grid, focus filtering, SITE ID grouping, weighted distance statistics, QML cell colours, sortable columns, and Excel workbook export. No result files are created by the plugin.
+`smoke_test_core.py` in this folder runs the core against `SITE DATA.csv` and `MR DATA.csv` headlessly using the same scratch store as the plugin. With a test route it produced 1,677 lines for a 500 m buffer and 623 more for a second 300 yd run, appended into one set of scratch layers with two `RunLog` rows. Live 10 m runs against the production data produced 70 and then 233 hub lines with zero unmatched MR points. Separate headless tests check the distance boundaries, weighted bad counts, MR-count exclusion, RSRP/RSRQ ranges, dominant cells, the 20 m bad-spot grid, focus filtering, SITE ID grouping, weighted distance statistics, QML cell colours, sortable columns, and Excel workbook export. No result files are created by the plugin.
 
 ## QGIS 4 compatibility
 
