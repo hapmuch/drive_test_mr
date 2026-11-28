@@ -63,7 +63,8 @@ QGIS plugin that automates the manual workflow. Current version: **1.0.0**.
    - Defaults from the QML category ramps are embedded: bad means `RSRP < -110 dBm` or `RSRQ < -16 dB`; both thresholds can be edited.
    - **Distance display** is `Auto` (follows the buffer unit), `m / km`, or `yd / mi`. Distances are always stored in metres in `distance_m`; display switches from `m` to `km` at 1000 m and from `yd` to `mi` at 1760 yd.
    - Sub-tabs: **Summary** (weighted totals/averages), **Signals & distance** (RSRP/RSRQ bands plus SITE-to-MR distance statistics and distance bands), **Dominant cells** (per SITE ID and `mr_cell`), and **Bad spots** (20 m grid cells whose bad weight meets the minimum, with the dominant SITE ID).
-   - Every table column is sortable; numeric columns sort numerically even when they display units or percentages.
+   - Every table column is sortable; numeric columns sort numerically even when they display units or percentages. Wide tables keep their own horizontal scrollbar; the outer Analysis panel does not add a second one.
+   - In **Signals & distance**, drag the vertical splitters to resize the RSRP, RSRQ, and distance sections.
    - RSRP/RSRQ band labels and signal value cells use the exact QML category colours from `RSRP Category MOCN_New Range.qml` and `RSRQ Category MOCN.qml`.
    - **Export all analysis tables to Excel** writes all current tables to one `.xlsx` workbook, including the QML cell colours and a Settings/Scope sheet. If a focus area is active, the workbook contains the focused results only.
    - **Focus** draws a rectangle or polygon over the MR results, or optionally uses the current QGIS selection on `MR_Selected`. Drawing a focus area automatically recalculates all analysis tables. The previous map tool is restored when drawing finishes, when it is cancelled with Escape/right-click, or when the focus is cleared.

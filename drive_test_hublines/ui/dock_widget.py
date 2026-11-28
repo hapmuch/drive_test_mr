@@ -19,6 +19,7 @@ from qgis.PyQt.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSpinBox,
+    QSplitter,
     QTabWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -33,7 +34,12 @@ from ..core.analysis import (
     format_distance,
     format_weight,
 )
-from ..core.compat import DOCK_ALLOWED_SIDES, SORT_ASCENDING
+from ..core.compat import (
+    DOCK_ALLOWED_SIDES,
+    ORIENTATION_VERTICAL,
+    SCROLLBAR_ALWAYS_OFF,
+    SORT_ASCENDING,
+)
 from ..core.utils import find_field
 
 
@@ -81,8 +87,10 @@ class HubLinesDockWidget(QDockWidget):
         self.tabs.addTab(self.scroll, "Capture")
 
         self.analysis_container = QWidget()
+        self.analysis_container.setMinimumWidth(0)
         self.analysis_scroll = QScrollArea()
         self.analysis_scroll.setWidgetResizable(True)
+        self.analysis_scroll.setHorizontalScrollBarPolicy(SCROLLBAR_ALWAYS_OFF)
         self.analysis_scroll.setWidget(self.analysis_container)
         self.tabs.addTab(self.analysis_scroll, "Analysis")
         self.container = self.capture_container
@@ -342,26 +350,60 @@ class HubLinesDockWidget(QDockWidget):
 
         signals_tab = QWidget()
         signals_layout = QVBoxLayout(signals_tab)
-        signals_layout.addWidget(QLabel("RSRP categories (weighted by mr_count)"))
+        signals_layout.setContentsMargins(0, 0, 0, 0)
+
+        self.signals_splitter = QSplitter(ORIENTATION_VERTICAL)
+        self.signals_splitter.setChildrenCollapsible(False)
+        signals_layout.addWidget(self.signals_splitter)
+
+        def signal_section(label, table, minimum_height):
+            section = QWidget()
+            section_layout = QVBoxLayout(section)
+            section_layout.setContentsMargins(0, 0, 0, 0)
+            section_layout.setSpacing(4)
+            section_layout.addWidget(QLabel(label))
+            section_layout.addWidget(table)
+            section.setMinimumHeight(minimum_height)
+            return section
+
         self.rsrp_table = self._new_table(["RSRP band", "MR weight", "Share %"])
-        signals_layout.addWidget(self.rsrp_table)
-        signals_layout.addWidget(QLabel("RSRQ categories (weighted by mr_count)"))
         self.rsrq_table = self._new_table(["RSRQ band", "MR weight", "Share %"])
-        signals_layout.addWidget(self.rsrq_table)
-        signals_layout.addWidget(
-            QLabel("SITE-to-MR distance (weighted by mr_count)")
-        )
         self.distance_stats_table = self._new_table(["Statistic", "Value"])
-        signals_layout.addWidget(self.distance_stats_table)
         self.distance_bands_table = self._new_table(
             ["Distance band", "MR weight", "Share %"]
         )
-        signals_layout.addWidget(self.distance_bands_table)
         self.distance_note = QLabel(
             "Distance bands use canonical metres. Values above use the "
             "selected display unit (m/km, yd/mi, or Auto from the buffer unit)."
         )
-        signals_layout.addWidget(self.distance_note)
+
+        distance_section = QWidget()
+        distance_layout = QVBoxLayout(distance_section)
+        distance_layout.setContentsMargins(0, 0, 0, 0)
+        distance_layout.setSpacing(4)
+        distance_layout.addWidget(
+            QLabel("SITE-to-MR distance (weighted by mr_count)")
+        )
+        distance_layout.addWidget(self.distance_stats_table)
+        distance_layout.addWidget(self.distance_bands_table)
+        distance_layout.addWidget(self.distance_note)
+        distance_section.setMinimumHeight(180)
+
+        self.signals_splitter.addWidget(
+            signal_section(
+                "RSRP categories (weighted by mr_count)", self.rsrp_table, 110
+            )
+        )
+        self.signals_splitter.addWidget(
+            signal_section(
+                "RSRQ categories (weighted by mr_count)", self.rsrq_table, 110
+            )
+        )
+        self.signals_splitter.addWidget(distance_section)
+        self.signals_splitter.setStretchFactor(0, 1)
+        self.signals_splitter.setStretchFactor(1, 1)
+        self.signals_splitter.setStretchFactor(2, 2)
+
         self.analysis_tabs.addTab(signals_tab, "Signals & distance")
 
         cells_tab = QWidget()
