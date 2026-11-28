@@ -8,6 +8,7 @@ to the legacy unscoped forms used by older QGIS 3 releases.
 from __future__ import annotations
 
 from qgis.PyQt.QtCore import Qt
+from qgis.PyQt.QtWidgets import QSizePolicy
 from qgis.core import (
     Qgis,
     QgsFeatureRequest,
@@ -116,6 +117,15 @@ SCROLLBAR_ALWAYS_OFF = qt_enum(
     "ScrollBarPolicy", "ScrollBarAlwaysOff", "ScrollBarAlwaysOff"
 )
 ORIENTATION_VERTICAL = qt_enum("Orientation", "Vertical", "Vertical")
+SIZE_POLICY_IGNORED = enum_value(
+    QSizePolicy, "Policy", "Ignored", QSizePolicy, "Ignored"
+)
+SIZE_POLICY_FIXED = enum_value(
+    QSizePolicy, "Policy", "Fixed", QSizePolicy, "Fixed"
+)
+SIZE_POLICY_EXPANDING = enum_value(
+    QSizePolicy, "Policy", "Expanding", QSizePolicy, "Expanding"
+)
 
 # QGIS enums (many moved from Qgs* classes to Qgis in 3.30+ / QGIS 4).
 DISTANCE_METERS = enum_value(

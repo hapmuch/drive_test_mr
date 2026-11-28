@@ -18,6 +18,7 @@ from qgis.PyQt.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QSplitter,
     QTabWidget,
@@ -38,6 +39,9 @@ from ..core.compat import (
     DOCK_ALLOWED_SIDES,
     ORIENTATION_VERTICAL,
     SCROLLBAR_ALWAYS_OFF,
+    SIZE_POLICY_EXPANDING,
+    SIZE_POLICY_FIXED,
+    SIZE_POLICY_IGNORED,
     SORT_ASCENDING,
 )
 from ..core.utils import find_field
@@ -88,6 +92,9 @@ class HubLinesDockWidget(QDockWidget):
 
         self.analysis_container = QWidget()
         self.analysis_container.setMinimumWidth(0)
+        self.analysis_container.setSizePolicy(
+            QSizePolicy(SIZE_POLICY_IGNORED, SIZE_POLICY_EXPANDING)
+        )
         self.analysis_scroll = QScrollArea()
         self.analysis_scroll.setWidgetResizable(True)
         self.analysis_scroll.setHorizontalScrollBarPolicy(SCROLLBAR_ALWAYS_OFF)
@@ -318,8 +325,11 @@ class HubLinesDockWidget(QDockWidget):
         self.min_bad_spin.setDecimals(1)
         self.min_bad_spin.setValue(1.0)
 
+        shrinkable = QSizePolicy(SIZE_POLICY_IGNORED, SIZE_POLICY_FIXED)
         self.recalculate_button = QPushButton("Recalculate analysis")
-        self.export_button = QPushButton("Export all analysis tables to Excel")
+        self.export_button = QPushButton("Export to Excel")
+        self.recalculate_button.setSizePolicy(shrinkable)
+        self.export_button.setSizePolicy(shrinkable)
         self.export_button.setToolTip(
             "Export every analysis table to one .xlsx workbook. If a focus "
             "area is active, only the focused results are exported."
@@ -340,6 +350,9 @@ class HubLinesDockWidget(QDockWidget):
         root.addWidget(settings_box)
 
         self.analysis_tabs = QTabWidget()
+        self.analysis_tabs.setSizePolicy(
+            QSizePolicy(SIZE_POLICY_IGNORED, SIZE_POLICY_EXPANDING)
+        )
         root.addWidget(self.analysis_tabs)
 
         summary_tab = QWidget()
@@ -478,6 +491,12 @@ class HubLinesDockWidget(QDockWidget):
         table.horizontalHeader().setSectionsClickable(True)
         table.setAlternatingRowColors(True)
         table.setSortingEnabled(True)
+        # Column widths must not force the whole Analysis panel wider than the
+        # dock; each table keeps its own horizontal scrollbar instead.
+        table.setSizePolicy(
+            QSizePolicy(SIZE_POLICY_IGNORED, SIZE_POLICY_EXPANDING)
+        )
+        table.setMinimumWidth(0)
         return table
 
     def _connect_signals(self):
