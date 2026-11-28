@@ -46,6 +46,7 @@ SCHEMAS = {
             ("rsrp", FIELD_DOUBLE),
             ("rsrq", FIELD_DOUBLE),
             ("mr_count", FIELD_INT),
+            ("distance_m", FIELD_DOUBLE),
         ],
     },
     "MR_Selected": {
@@ -57,6 +58,7 @@ SCHEMAS = {
             ("rsrp", FIELD_DOUBLE),
             ("rsrq", FIELD_DOUBLE),
             ("mr_count", FIELD_INT),
+            ("distance_m", FIELD_DOUBLE),
         ],
     },
     "Corridors": {
@@ -91,6 +93,32 @@ SCHEMAS = {
             ("duplicate_hub_keys", FIELD_INT),
             ("status", FIELD_STRING),
             ("notes", FIELD_STRING),
+        ],
+    },
+    "BadSpots": {
+        "geometry": "Polygon",
+        "fields": [
+            ("run_id", FIELD_INT),
+            ("route_name", FIELD_STRING),
+            ("run_date", FIELD_STRING),
+            ("scope", FIELD_STRING),
+            ("grid_size_m", FIELD_DOUBLE),
+            ("total_weight", FIELD_DOUBLE),
+            ("bad_weight", FIELD_DOUBLE),
+            ("bad_ratio", FIELD_DOUBLE),
+            ("worst_rsrp", FIELD_DOUBLE),
+            ("worst_rsrq", FIELD_DOUBLE),
+            ("dominant_cell", FIELD_STRING),
+            ("avg_distance_m", FIELD_DOUBLE),
+            ("created_at", FIELD_STRING),
+        ],
+    },
+    "FocusArea": {
+        "geometry": "Polygon",
+        "fields": [
+            ("name", FIELD_STRING),
+            ("scope", FIELD_STRING),
+            ("created_at", FIELD_STRING),
         ],
     },
 }

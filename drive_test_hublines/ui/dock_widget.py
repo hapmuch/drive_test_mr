@@ -16,12 +16,17 @@ from qgis.PyQt.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QSpinBox,
+    QTabWidget,
+    QTableWidget,
+    QTableWidgetItem,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 from qgis.core import QgsProject, QgsVectorLayer
 
+from ..core.analysis import format_distance, format_weight
 from ..core.compat import DOCK_ALLOWED_SIDES
 from ..core.utils import find_field
 
@@ -39,11 +44,21 @@ class HubLinesDockWidget(QDockWidget):
         self.setAllowedAreas(DOCK_ALLOWED_SIDES)
         self.setMinimumWidth(360)
 
-        self.container = QWidget()
+        self.tabs = QTabWidget()
+        self.setWidget(self.tabs)
+
+        self.capture_container = QWidget()
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
-        self.scroll.setWidget(self.container)
-        self.setWidget(self.scroll)
+        self.scroll.setWidget(self.capture_container)
+        self.tabs.addTab(self.scroll, "Capture")
+
+        self.analysis_container = QWidget()
+        self.analysis_scroll = QScrollArea()
+        self.analysis_scroll.setWidgetResizable(True)
+        self.analysis_scroll.setWidget(self.analysis_container)
+        self.tabs.addTab(self.analysis_scroll, "Analysis")
+        self.container = self.capture_container
 
         self.on_new_route = None
         self.on_finish_route = None
@@ -55,8 +70,13 @@ class HubLinesDockWidget(QDockWidget):
         self.on_pick_hotspot = None
         self.on_cancel_hotspot_pick = None
         self.on_create_hotspot = None
+        self.on_recalculate_analysis = None
+        self.on_focus_rectangle = None
+        self.on_focus_polygon = None
+        self.on_clear_focus = None
         self._capturing = False
         self._picking_hotspot = False
+        self._focus_active = False
         self._busy = False
         self._hotspot_order = "Lat, Lon"
 
@@ -214,6 +234,161 @@ class HubLinesDockWidget(QDockWidget):
         root.addWidget(QLabel("Run log"))
         root.addWidget(self.log)
 
+        self._build_analysis_ui()
+
+    def _build_analysis_ui(self):
+        root = QVBoxLayout(self.analysis_container)
+        root.setContentsMargins(8, 8, 8, 8)
+        root.setSpacing(8)
+
+        settings_box = QGroupBox("Analysis settings and scope")
+        form = QFormLayout(settings_box)
+
+        self.scope_combo = QComboBox()
+        self.scope_combo.addItems(["All runs", "Current run", "Focus area"])
+        self.run_combo = QComboBox()
+
+        self.exclude_spin = QSpinBox()
+        self.exclude_spin.setRange(0, 1000000)
+        self.exclude_spin.setValue(0)
+        self.exclude_spin.setToolTip(
+            "Skip MR rows whose mr_count is less than or equal to this value."
+        )
+
+        self.rsrp_bad_spin = QDoubleSpinBox()
+        self.rsrp_bad_spin.setRange(-200.0, 0.0)
+        self.rsrp_bad_spin.setDecimals(1)
+        self.rsrp_bad_spin.setValue(-110.0)
+        self.rsrp_bad_spin.setSuffix(" dBm")
+
+        self.rsrq_bad_spin = QDoubleSpinBox()
+        self.rsrq_bad_spin.setRange(-40.0, 0.0)
+        self.rsrq_bad_spin.setDecimals(1)
+        self.rsrq_bad_spin.setValue(-16.0)
+        self.rsrq_bad_spin.setSuffix(" dB")
+
+        self.display_unit_combo = QComboBox()
+        self.display_unit_combo.addItems(["Auto", "m / km", "yd / mi"])
+
+        self.grid_spin = QDoubleSpinBox()
+        self.grid_spin.setRange(1.0, 1000.0)
+        self.grid_spin.setDecimals(1)
+        self.grid_spin.setValue(20.0)
+        self.grid_spin.setSuffix(" m")
+
+        self.min_bad_spin = QDoubleSpinBox()
+        self.min_bad_spin.setRange(0.0, 1000000.0)
+        self.min_bad_spin.setDecimals(1)
+        self.min_bad_spin.setValue(1.0)
+
+        self.recalculate_button = QPushButton("Recalculate analysis")
+        self.analysis_status = QLabel("No analysis yet.")
+
+        form.addRow("Scope", self.scope_combo)
+        form.addRow("Run", self.run_combo)
+        form.addRow("Exclude MR count ≤", self.exclude_spin)
+        form.addRow("RSRP bad if <", self.rsrp_bad_spin)
+        form.addRow("RSRQ bad if <", self.rsrq_bad_spin)
+        form.addRow("Distance display", self.display_unit_combo)
+        form.addRow("Bad-spot grid size", self.grid_spin)
+        form.addRow("Min bad weight per cell", self.min_bad_spin)
+        form.addRow(self.recalculate_button)
+        form.addRow(self.analysis_status)
+        root.addWidget(settings_box)
+
+        self.analysis_tabs = QTabWidget()
+        root.addWidget(self.analysis_tabs)
+
+        summary_tab = QWidget()
+        summary_layout = QVBoxLayout(summary_tab)
+        self.summary_table = self._new_table(["Metric", "Value"])
+        summary_layout.addWidget(self.summary_table)
+        self.analysis_tabs.addTab(summary_tab, "Summary")
+
+        signals_tab = QWidget()
+        signals_layout = QVBoxLayout(signals_tab)
+        signals_layout.addWidget(QLabel("RSRP categories (weighted by mr_count)"))
+        self.rsrp_table = self._new_table(["RSRP band", "MR weight", "Share %"])
+        signals_layout.addWidget(self.rsrp_table)
+        signals_layout.addWidget(QLabel("RSRQ categories (weighted by mr_count)"))
+        self.rsrq_table = self._new_table(["RSRQ band", "MR weight", "Share %"])
+        signals_layout.addWidget(self.rsrq_table)
+        self.distance_note = QLabel(
+            "Distances are stored in metres; km/mi switching is automatic."
+        )
+        signals_layout.addWidget(self.distance_note)
+        self.analysis_tabs.addTab(signals_tab, "Signals & distance")
+
+        cells_tab = QWidget()
+        cells_layout = QVBoxLayout(cells_tab)
+        self.cells_table = self._new_table(
+            [
+                "MR cell",
+                "MR weight",
+                "Share %",
+                "Avg RSRP",
+                "Avg RSRQ",
+                "Bad %",
+                "Avg distance",
+            ]
+        )
+        cells_layout.addWidget(self.cells_table)
+        self.analysis_tabs.addTab(cells_tab, "Dominant cells")
+
+        bad_tab = QWidget()
+        bad_layout = QVBoxLayout(bad_tab)
+        self.bad_table = self._new_table(
+            [
+                "Run",
+                "Route",
+                "Total",
+                "Bad",
+                "Bad %",
+                "Worst RSRP",
+                "Worst RSRQ",
+                "Dominant cell",
+                "Avg distance",
+            ]
+        )
+        bad_layout.addWidget(self.bad_table)
+        self.analysis_tabs.addTab(bad_tab, "Bad spots")
+
+        focus_tab = QWidget()
+        focus_layout = QVBoxLayout(focus_tab)
+        focus_box = QGroupBox("Focus area tools")
+        focus_form = QFormLayout(focus_box)
+
+        focus_buttons = QHBoxLayout()
+        self.rect_focus_button = QPushButton("Draw rectangle")
+        self.polygon_focus_button = QPushButton("Draw polygon")
+        self.clear_focus_button = QPushButton("Clear focus")
+        focus_buttons.addWidget(self.rect_focus_button)
+        focus_buttons.addWidget(self.polygon_focus_button)
+        focus_buttons.addWidget(self.clear_focus_button)
+        focus_wrap = QWidget()
+        focus_wrap.setLayout(focus_buttons)
+
+        self.use_selection_check = QCheckBox(
+            "Use current QGIS selection on MR_Selected"
+        )
+        self.focus_info = QTextEdit()
+        self.focus_info.setReadOnly(True)
+        self.focus_info.setMinimumHeight(90)
+
+        focus_form.addRow(focus_wrap)
+        focus_form.addRow(self.use_selection_check)
+        focus_form.addRow(self.focus_info)
+        focus_layout.addWidget(focus_box)
+        self.analysis_tabs.addTab(focus_tab, "Focus")
+
+    @staticmethod
+    def _new_table(headers):
+        table = QTableWidget(0, len(headers))
+        table.setHorizontalHeaderLabels(headers)
+        table.horizontalHeader().setStretchLastSection(True)
+        table.setAlternatingRowColors(True)
+        return table
+
     def _connect_signals(self):
         self.site_layer_combo.currentIndexChanged.connect(self._layers_changed)
         self.mr_layer_combo.currentIndexChanged.connect(self._layers_changed)
@@ -235,6 +410,11 @@ class HubLinesDockWidget(QDockWidget):
             self._cancel_hotspot_pick_clicked
         )
         self.create_hotspot_button.clicked.connect(self._create_hotspot_clicked)
+
+        self.recalculate_button.clicked.connect(self._recalculate_requested)
+        self.rect_focus_button.clicked.connect(self._focus_rectangle_clicked)
+        self.polygon_focus_button.clicked.connect(self._focus_polygon_clicked)
+        self.clear_focus_button.clicked.connect(self._clear_focus_clicked)
 
     # ------------------------------------------------------------------
     # Public API
@@ -368,6 +548,11 @@ class HubLinesDockWidget(QDockWidget):
         )
         self.create_hotspot_button.setEnabled(hotspot_idle)
 
+        focus_idle = available and not self._focus_active
+        self.rect_focus_button.setEnabled(focus_idle)
+        self.polygon_focus_button.setEnabled(focus_idle)
+        self.clear_focus_button.setEnabled(available)
+
     def set_resolved_crs(self, text):
         self.resolved_crs_label.setText("Resolved: {}".format(text))
 
@@ -395,6 +580,163 @@ class HubLinesDockWidget(QDockWidget):
         }
         values.update(self.hotspot_values())
         return values
+
+    def populate_runs(self, rows):
+        """Fill the run selector from ``(run_id, route_name)`` pairs."""
+        current = self.run_combo.currentData()
+        self.run_combo.clear()
+        for run_id, route_name in rows:
+            self.run_combo.addItem(
+                "Run {} — {}".format(run_id, route_name), int(run_id)
+            )
+        if current is not None:
+            for index in range(self.run_combo.count()):
+                if self.run_combo.itemData(index) == current:
+                    self.run_combo.setCurrentIndex(index)
+                    return
+
+    def analysis_settings(self):
+        settings = {
+            "exclude_mr_count": self.exclude_spin.value(),
+            "rsrp_bad": self.rsrp_bad_spin.value(),
+            "rsrq_bad": self.rsrq_bad_spin.value(),
+            "display_unit": self.display_unit_combo.currentText(),
+            "grid_size_m": self.grid_spin.value(),
+            "min_bad_weight": self.min_bad_spin.value(),
+            "scope": self.scope_combo.currentText(),
+            "run_id": self.run_combo.currentData(),
+            "use_selection": self.use_selection_check.isChecked(),
+        }
+        return settings
+
+    def set_scope(self, scope):
+        index = self.scope_combo.findText(scope)
+        if index >= 0:
+            self.scope_combo.setCurrentIndex(index)
+
+    def set_focus_active(self, active):
+        self._focus_active = bool(active)
+        self.rect_focus_button.setEnabled(not self._focus_active and not self._busy)
+        self.polygon_focus_button.setEnabled(not self._focus_active and not self._busy)
+        self.clear_focus_button.setEnabled(not self._busy)
+
+    def set_focus_info(self, text):
+        self.focus_info.setPlainText(str(text or ""))
+
+    def set_analysis_status(self, text):
+        self.analysis_status.setText(str(text or ""))
+
+    @staticmethod
+    def _fill_rows(table, rows):
+        table.setRowCount(0)
+        for row in rows:
+            index = table.rowCount()
+            table.insertRow(index)
+            for column, value in enumerate(row):
+                table.setItem(index, column, QTableWidgetItem(str(value)))
+
+    def set_analysis_results(self, result):
+        settings = result.get("settings", {})
+        display = settings.get("display_unit", "Auto")
+        if str(display).strip().lower().startswith("auto"):
+            display = "yd/mi" if self.unit_combo.currentText() == "yd" else "m/km"
+
+        summary = result.get("summary", {})
+        total = summary.get("mr_weight", 0.0) or 0.0
+
+        def stat_text(stat, key="avg", decimals=2):
+            value = (stat or {}).get(key)
+            if value is None:
+                return "--"
+            return "{:.{}f}".format(value, decimals)
+
+        def distance_text(stat, key="avg"):
+            return format_distance((stat or {}).get(key), display)
+
+        rsrp = summary.get("rsrp") or {}
+        rsrq = summary.get("rsrq") or {}
+        distance = summary.get("distance") or {}
+        summary_rows = [
+            ("Scope", result.get("scope", "All runs")),
+            ("Hub lines", summary.get("lines", 0)),
+            ("MR weight", format_weight(total)),
+            ("Bad MR weight", format_weight(summary.get("bad_weight", 0.0))),
+            ("Bad %", "{:.1f}%".format(summary.get("bad_pct", 0.0))),
+            ("RSRP avg (dBm)", stat_text(rsrp)),
+            ("RSRP min (dBm)", stat_text(rsrp, "min", 0)),
+            ("RSRP max (dBm)", stat_text(rsrp, "max", 0)),
+            ("RSRQ avg (dB)", stat_text(rsrq)),
+            ("RSRQ min (dB)", stat_text(rsrq, "min", 0)),
+            ("RSRQ max (dB)", stat_text(rsrq, "max", 0)),
+            ("Distance avg", distance_text(distance)),
+            ("Distance min", distance_text(distance, "min")),
+            ("Distance max", distance_text(distance, "max")),
+        ]
+        self._fill_rows(self.summary_table, summary_rows)
+
+        def bin_rows(items):
+            return [
+                (
+                    item["label"],
+                    format_weight(item["weight"]),
+                    "{:.1f}%".format(
+                        (100.0 * item["weight"] / total) if total else 0.0
+                    ),
+                )
+                for item in items
+            ]
+
+        self._fill_rows(self.rsrp_table, bin_rows(result.get("rsrp_bins", [])))
+        self._fill_rows(self.rsrq_table, bin_rows(result.get("rsrq_bins", [])))
+
+        cell_rows = []
+        for cell in result.get("cells", []):
+            cell_rows.append(
+                (
+                    cell["mr_cell"],
+                    format_weight(cell["weight"]),
+                    "{:.1f}%".format(cell["share_pct"]),
+                    stat_text(cell.get("rsrp")),
+                    stat_text(cell.get("rsrq")),
+                    "{:.1f}%".format(cell["bad_pct"]),
+                    format_distance((cell.get("distance") or {}).get("avg"), display),
+                )
+            )
+        self._fill_rows(self.cells_table, cell_rows)
+
+        bad_rows = []
+        for feature in result.get("bad_spots", []):
+            values = feature["values"]
+            bad_rows.append(
+                (
+                    values[0],
+                    values[1],
+                    format_weight(values[5]),
+                    format_weight(values[6]),
+                    "{:.1f}%".format(values[7]),
+                    "--" if values[8] is None else "{:.0f}".format(values[8]),
+                    "--" if values[9] is None else "{:.0f}".format(values[9]),
+                    values[10],
+                    format_distance(values[11], display),
+                )
+            )
+        self._fill_rows(self.bad_table, bad_rows)
+
+    def _recalculate_requested(self):
+        if self.on_recalculate_analysis:
+            self.on_recalculate_analysis()
+
+    def _focus_rectangle_clicked(self):
+        if self.on_focus_rectangle:
+            self.on_focus_rectangle()
+
+    def _focus_polygon_clicked(self):
+        if self.on_focus_polygon:
+            self.on_focus_polygon()
+
+    def _clear_focus_clicked(self):
+        if self.on_clear_focus:
+            self.on_clear_focus()
 
     # ------------------------------------------------------------------
     # Internal helpers

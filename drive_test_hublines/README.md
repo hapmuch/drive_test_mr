@@ -14,7 +14,7 @@ QGIS plugin that automates the manual workflow. Current version: **1.0.0**.
    `%APPDATA%\QGIS\QGIS3\profiles\default\python\plugins\`
 2. Restart QGIS.
 3. Enable **Drive Test Link Tools** in `Plugins → Manage and Install Plugins → Installed`.
-4. Open the right-side dock panel from `Plugins → Drive Test Link Tools`. The panel has its own vertical scroll area and fills the available dock height, like QGIS's other dock panels.
+4. Open the right-side dock panel from `Plugins → Drive Test Link Tools`. The panel has **Capture** and **Analysis** tabs, each with its own vertical scroll area and no fixed height cap, like QGIS's other dock panels.
 
 ## Before you start
 
@@ -57,6 +57,14 @@ QGIS plugin that automates the manual workflow. Current version: **1.0.0**.
    - **Create hotspot circle** uses the buffer width/unit and working CRS from section 2. It creates the circle, selects MR points inside it, and creates **SITE-to-MR hub lines** by matching the MR cell to the SITE cell, exactly like a route run.
    - Results are added to QGIS as temporary memory layers. Nothing is written to disk. Save them manually from QGIS if you want to keep them.
 
+5. **Analysis** (second dock tab)
+   - Choose a scope: **All runs**, **Current run**, or **Focus area**. The run selector lists every recorded run.
+   - All KPIs are weighted by `mr_count`. Rows with `mr_count ≤ Exclude MR count` are skipped (default `0`).
+   - Defaults from the QML category ramps are embedded: bad means `RSRP < -110 dBm` or `RSRQ < -16 dB`; both thresholds can be edited.
+   - **Distance display** is `Auto` (follows the buffer unit), `m / km`, or `yd / mi`. Distances are always stored in metres in `distance_m`; display switches from `m` to `km` at 1000 m and from `yd` to `mi` at 1760 yd.
+   - Sub-tabs: **Summary** (weighted totals/averages), **Signals & distance** (RSRP/RSRQ bands matching the QML ranges), **Dominant cells** (per `mr_cell`), and **Bad spots** (20 m grid cells whose bad weight meets the minimum).
+   - **Focus** draws a rectangle or polygon over the MR results, or optionally uses the current QGIS selection on `MR_Selected`. Drawing a focus area automatically recalculates all analysis tables. The previous map tool is restored when drawing finishes, when it is cancelled with Escape/right-click, or when the focus is cleared.
+
 ## Scratch result layers
 
 Append-only memory layers with a fixed schema:
@@ -64,11 +72,13 @@ Append-only memory layers with a fixed schema:
 | Layer | Contents |
 |---|---|
 | `Routes` | One row per drawn route (`route_uid`, `route_name`, `created_at`, `source_crs`) |
-| `HubLines` | One line per MR measurement, tagged with `run_id` / `route_name` |
-| `MR_Selected` | MR points used in each run |
+| `HubLines` | One line per MR measurement, tagged with `run_id` / `route_name` and `distance_m` |
+| `MR_Selected` | MR points used in each run, with `distance_m` |
 | `Corridors` | One dissolved buffer polygon per route run |
 | `Hotspots` | One buffered circle polygon per hotspot run |
 | `RunLog` | Per-run counts, units, CRS, status, notes |
+| `BadSpots` | Recomputed bad-spot grid polygons from the latest analysis |
+| `FocusArea` | Current focus polygon, if one was drawn |
 
 There is no sidecar file. The scratch layers use the project CRS as their storage CRS and stay valid for all runs in the current QGIS session.
 
@@ -86,9 +96,11 @@ Drive test 27-Nov-2026
   |--> Corridors
   |--> Hotspots
   |--> RunLog
+  |--> BadSpots
+  |--> FocusArea
 ```
 
-`Route 1` / `Hotspot 1` entries are subset views of the single scratch `HubLines` layer — no data duplication.
+`Route 1` / `Hotspot 1` entries are subset views of the single scratch `HubLines` layer — no data duplication. Analysis results are recomputed from `HubLines` on demand, so changing thresholds or scope never writes derived flags back to the source rows.
 
 ## Speed note
 
@@ -96,7 +108,7 @@ For large MR layers the provider applies a rectangle filter before features are 
 
 ## Validation
 
-`smoke_test_core.py` in this folder runs the core against `SITE DATA.csv` and `MR DATA.csv` headlessly using the same scratch store as the plugin. With a test route it produced 1,677 lines for a 500 m buffer and 623 more for a second 300 yd run, appended into one set of scratch layers with two `RunLog` rows. Live 10 m runs against the production data produced 70 and then 233 hub lines with zero unmatched MR points. No result files are created.
+`smoke_test_core.py` in this folder runs the core against `SITE DATA.csv` and `MR DATA.csv` headlessly using the same scratch store as the plugin. With a test route it produced 1,677 lines for a 500 m buffer and 623 more for a second 300 yd run, appended into one set of scratch layers with two `RunLog` rows. Live 10 m runs against the production data produced 70 and then 233 hub lines with zero unmatched MR points. A separate headless analysis test checks the distance boundaries, weighted bad counts, MR-count exclusion, RSRP/RSRQ bands, dominant cells, the 20 m bad-spot grid, and focus filtering. No result files are created.
 
 ## QGIS 4 compatibility
 

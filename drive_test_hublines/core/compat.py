@@ -125,6 +125,9 @@ GEOMETRY_POINT = enum_value(
 GEOMETRY_LINE = enum_value(
     Qgis, "GeometryType", "Line", QgsWkbTypes, "LineGeometry"
 )
+GEOMETRY_POLYGON = enum_value(
+    Qgis, "GeometryType", "Polygon", QgsWkbTypes, "PolygonGeometry"
+)
 WRITER_NO_ERROR = enum_value(
     QgsVectorFileWriter, "WriterError", "NoError", QgsVectorFileWriter, "NoError"
 )

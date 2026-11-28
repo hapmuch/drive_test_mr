@@ -7,6 +7,7 @@ into memory just to discover a 10 m corridor around a short route.
 
 from __future__ import annotations
 
+import math
 from datetime import datetime
 
 from qgis.core import (
@@ -322,6 +323,10 @@ class HubLineProcessor:
             if mr_storage_xy is None:
                 continue
 
+            distance_m = math.hypot(
+                xy.x() - hub["xy"].x(), xy.y() - hub["xy"].y()
+            )
+
             line_storage = QgsGeometry.fromPolylineXY(
                 [hub["storage_xy"], mr_storage_xy]
             )
@@ -347,6 +352,7 @@ class HubLineProcessor:
                         self._as_int(mr_feature[count_field])
                         if count_field
                         else None,
+                        distance_m,
                     ],
                 )
             )
@@ -369,6 +375,7 @@ class HubLineProcessor:
                         self._as_int(mr_feature[count_field])
                         if count_field
                         else None,
+                        distance_m,
                     ],
                 )
             )
@@ -682,6 +689,10 @@ class HubLineProcessor:
             if mr_storage_xy is None:
                 continue
 
+            distance_m = math.hypot(
+                xy.x() - hub["xy"].x(), xy.y() - hub["xy"].y()
+            )
+
             line_storage = QgsGeometry.fromPolylineXY(
                 [hub["storage_xy"], mr_storage_xy]
             )
@@ -706,6 +717,7 @@ class HubLineProcessor:
                         self._as_int(mr_feature[count_field])
                         if count_field
                         else None,
+                        distance_m,
                     ],
                 )
             )
@@ -727,6 +739,7 @@ class HubLineProcessor:
                         self._as_int(mr_feature[count_field])
                         if count_field
                         else None,
+                        distance_m,
                     ],
                 )
             )

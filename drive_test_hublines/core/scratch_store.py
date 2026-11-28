@@ -165,6 +165,17 @@ class ScratchStore:
     def log_run(self, values: list) -> None:
         self.append_features("RunLog", [self.new_feature("RunLog", values)])
 
+    def replace_features(self, layer_name: str, features) -> None:
+        """Replace all features in a scratch layer (used by analysis layers)."""
+        layer = self.layer(layer_name)
+        ids = [feature.id() for feature in layer.getFeatures()]
+        if ids:
+            layer.dataProvider().deleteFeatures(ids)
+        if features:
+            self.append_features(layer_name, features)
+        else:
+            self.refresh_layer(layer_name)
+
     # ------------------------------------------------------------------
     # Numbering / lookup
     # ------------------------------------------------------------------
@@ -296,6 +307,8 @@ class ScratchStore:
             "Corridors",
             "Hotspots",
             "RunLog",
+            "BadSpots",
+            "FocusArea",
         ):
             layer = self.layer(name)
             if project.mapLayer(layer.id()) is None:

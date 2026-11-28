@@ -10,14 +10,16 @@ from qgis.PyQt.QtCore import QTimer
 from qgis.PyQt.QtGui import QIcon
 from qgis.PyQt.QtWidgets import QApplication, QMessageBox
 
-from qgis.core import QgsCoordinateReferenceSystem, QgsProject
+from qgis.core import QgsCoordinateReferenceSystem, QgsGeometry, QgsProject
 
+from .core.analysis import analyse, format_weight
 from .core.compat import CURSOR_WAIT, DOCK_WIDGET_AREA_RIGHT, QAction, is_deleted
+from .core.focus_tool import FocusAreaTool
 from .core.hotspot_tool import HotspotPickTool
 from .core.processor import HubLineProcessor
 from .core.route_tool import RouteCaptureTool
 from .core.scratch_store import ScratchStore, make_date_group
-from .core.utils import choose_auto_utm_crs
+from .core.utils import choose_auto_utm_crs, transform_geometry
 from .ui.dock_widget import HubLinesDockWidget
 
 
@@ -35,8 +37,12 @@ class DriveTestHubLinesPlugin:
         self.action = None
         self.route_tool = None
         self.hotspot_tool = None
+        self.focus_tool = None
         self.previous_map_tool = None
         self.previous_hotspot_tool = None
+        self.previous_focus_tool = None
+        self.focus_geometry = None
+        self.focus_crs = None
 
         self.store = None
         self.processor = None
@@ -73,6 +79,10 @@ class DriveTestHubLinesPlugin:
         self.dock.on_pick_hotspot = self.start_hotspot_pick
         self.dock.on_cancel_hotspot_pick = self.cancel_hotspot_pick
         self.dock.on_create_hotspot = self.create_hotspot
+        self.dock.on_recalculate_analysis = self.recalculate_analysis
+        self.dock.on_focus_rectangle = self.start_focus_rectangle
+        self.dock.on_focus_polygon = self.start_focus_polygon
+        self.dock.on_clear_focus = self.clear_focus_area
 
         self.route_tool = RouteCaptureTool(self.canvas)
         self.route_tool.vertexChanged.connect(self.dock.set_vertex_count)
@@ -80,6 +90,10 @@ class DriveTestHubLinesPlugin:
 
         self.hotspot_tool = HotspotPickTool(self.canvas)
         self.hotspot_tool.pointPicked.connect(self.hotspot_picked)
+
+        self.focus_tool = FocusAreaTool(self.canvas)
+        self.focus_tool.areaFinished.connect(self.focus_area_finished)
+        self.focus_tool.cancelled.connect(self.focus_drawing_cancelled)
 
         self.refresh(silent=True)
         self.dock.log_message("Plugin ready. Select layers and draw a route.")
@@ -104,9 +118,13 @@ class DriveTestHubLinesPlugin:
         if self.previous_hotspot_tool is not None:
             self.canvas.setMapTool(self.previous_hotspot_tool)
             self.previous_hotspot_tool = None
+        if self.previous_focus_tool is not None:
+            self.canvas.setMapTool(self.previous_focus_tool)
+            self.previous_focus_tool = None
 
         self.route_tool = None
         self.hotspot_tool = None
+        self.focus_tool = None
 
     def toggle_dock(self, checked=None):
         """Show and focus the dock (menu clicks must never hide it)."""
@@ -157,6 +175,7 @@ class DriveTestHubLinesPlugin:
         self.dock.log_message(
             "Using temporary scratch layers. Nothing is written to disk."
         )
+        self.populate_runs()
 
     def preview_crs(self):
         if self.dock is None:
@@ -178,6 +197,169 @@ class DriveTestHubLinesPlugin:
         except Exception:
             label = "invalid CRS"
         self.dock.set_resolved_crs(label)
+
+    # ------------------------------------------------------------------
+    # Analysis
+    # ------------------------------------------------------------------
+    def populate_runs(self):
+        if self.store is None or self.dock is None:
+            return
+        rows = []
+        for feature in self.store.layer("RunLog").getFeatures():
+            try:
+                run_id = int(feature["run_id"])
+            except (TypeError, ValueError):
+                continue
+            rows.append((run_id, str(feature["route_name"] or "")))
+        rows.sort(reverse=True)
+        self.dock.populate_runs(rows)
+
+    def recalculate_analysis(self):
+        if self.store is None or self.dock is None:
+            return
+        try:
+            settings = self.dock.analysis_settings()
+            scope = settings.get("scope", "All runs")
+            run_id = settings.get("run_id")
+            if scope == "Current run" and run_id is None:
+                run_id = -1
+
+            selected_fids = None
+            if settings.get("use_selection"):
+                try:
+                    selected_fids = [
+                        int(feature["mr_fid"])
+                        for feature in self.store.layer("MR_Selected").getSelectedFeatures()
+                        if feature["mr_fid"] is not None
+                    ]
+                except Exception:
+                    selected_fids = []
+                if not selected_fids:
+                    self.dock.log_message(
+                        "No MR_Selected features are selected; ignoring "
+                        "the selection filter."
+                    )
+                    selected_fids = None
+
+            result = analyse(
+                self.store,
+                settings=settings,
+                project=self.project,
+                scope=scope,
+                run_id=run_id,
+                focus_geometry=self.focus_geometry,
+                focus_crs=self.focus_crs,
+                selected_fids=selected_fids,
+            )
+
+            features = []
+            for item in result["bad_spots"]:
+                feature = self.store.new_feature("BadSpots", item["values"])
+                feature.setGeometry(item["geometry"])
+                features.append(feature)
+            self.store.replace_features("BadSpots", features)
+
+            self.dock.set_analysis_results(result)
+            summary = result["summary"]
+            self.dock.set_analysis_status(
+                "{} hub lines | {} MR weight | {} bad ({:.1f}%) | "
+                "{} bad-spot cells".format(
+                    summary["lines"],
+                    format_weight(summary["mr_weight"]),
+                    format_weight(summary["bad_weight"]),
+                    summary["bad_pct"],
+                    len(features),
+                )
+            )
+            self._schedule_refresh()
+        except Exception as error:
+            self.dock.log_message("Analysis failed: {}".format(error))
+
+    def start_focus_rectangle(self):
+        self._start_focus_area("rectangle")
+
+    def start_focus_polygon(self):
+        self._start_focus_area("polygon")
+
+    def _start_focus_area(self, shape):
+        if self._busy or self.focus_tool is None or self.canvas is None:
+            return
+        self.ensure_store()
+        self.previous_focus_tool = self.canvas.mapTool()
+        self.focus_tool.set_shape(shape)
+        self.canvas.setMapTool(self.focus_tool)
+        self.dock.set_focus_active(True)
+        self.dock.set_focus_info(
+            "Drawing {}. Left-click and drag for a rectangle; for a polygon "
+            "click vertices and right-click or double-click to finish. "
+            "Escape cancels.".format(shape)
+        )
+        self.dock.log_message(
+            "Focus area: draw a {} over the MR points.".format(shape)
+        )
+
+    def focus_area_finished(self, geometry, source_crs):
+        self._restore_focus_tool()
+        if self.dock is None or self.store is None:
+            return
+        self.dock.set_focus_active(False)
+        self.focus_geometry = QgsGeometry(geometry)
+        self.focus_crs = source_crs
+
+        created_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        feature = self.store.new_feature(
+            "FocusArea", ["Focus area", "Focus area", created_at]
+        )
+        feature.setGeometry(
+            transform_geometry(
+                self.focus_geometry, source_crs, self.store.crs, self.project
+            )
+        )
+        self.store.replace_features("FocusArea", [feature])
+
+        self.dock.set_scope("Focus area")
+        bounds = geometry.boundingBox()
+        self.dock.set_focus_info(
+            "Focus area active.\nBBox: {:.3f}, {:.3f} to {:.3f}, {:.3f}\n"
+            "CRS: {}".format(
+                bounds.xMinimum(),
+                bounds.yMinimum(),
+                bounds.xMaximum(),
+                bounds.yMaximum(),
+                source_crs.authid(),
+            )
+        )
+        self.dock.log_message("Focus area set. Analysis now uses the focused MR area.")
+        self._schedule_refresh()
+        self.recalculate_analysis()
+
+    def _restore_focus_tool(self):
+        if self.previous_focus_tool is not None and self.canvas is not None:
+            self.canvas.setMapTool(self.previous_focus_tool)
+            self.previous_focus_tool = None
+
+    def focus_drawing_cancelled(self):
+        self._restore_focus_tool()
+        if self.dock is not None:
+            self.dock.set_focus_active(False)
+            self.dock.set_focus_info(
+                "Focus drawing cancelled. Existing focus area is unchanged."
+            )
+            self.dock.log_message("Focus area drawing cancelled.")
+
+    def clear_focus_area(self):
+        if self.store is not None:
+            self.store.replace_features("FocusArea", [])
+        self.focus_geometry = None
+        self.focus_crs = None
+        self._restore_focus_tool()
+        if self.dock is not None:
+            self.dock.set_focus_active(False)
+            self.dock.set_scope("All runs")
+            self.dock.set_focus_info("No focus area. Analysis uses all MR results.")
+            self.dock.log_message("Focus area cleared.")
+        self._schedule_refresh()
+        self.recalculate_analysis()
 
     # ------------------------------------------------------------------
     # Route capture
@@ -500,6 +682,8 @@ class DriveTestHubLinesPlugin:
             summary.get("route_name") or self.last_route_name or "Route",
             date_iso,
         )
+        self.populate_runs()
+        self.recalculate_analysis()
 
     def _add_filtered_route_layer(self, group, route_name, date_iso):
         safe_name = str(route_name or "").replace("'", "''")
