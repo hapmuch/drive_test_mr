@@ -57,8 +57,10 @@ class DriveTestHubLinesPlugin:
             icon, "Drive Test Link Tools", self.iface.mainWindow()
         )
         self.action.setObjectName("DriveTestLinkTools")
+        self.action.setToolTip("Drive Test Link Tools")
         self.action.triggered.connect(self.toggle_dock)
         self.iface.addPluginToMenu("&Drive Test Link Tools", self.action)
+        self.iface.addToolBarIcon(self.action)
         self.iface.addDockWidget(DOCK_WIDGET_AREA_RIGHT, self.dock)
 
         self.dock.on_new_route = self.start_route
@@ -91,6 +93,7 @@ class DriveTestHubLinesPlugin:
             self.dock = None
 
         if self.action is not None:
+            self.iface.removeToolBarIcon(self.action)
             self.iface.removePluginMenu("&Drive Test Link Tools", self.action)
             self.action.deleteLater()
             self.action = None
