@@ -302,15 +302,28 @@ def _load_rows(
     return rows, focus_geom
 
 
-def _summary(rows):
+def _summary(rows, bad_spots=None):
     total = sum(row["weight"] for row in rows)
     bad = sum(row["weight"] for row in rows if row["bad"])
+    spots = bad_spots or []
+    good_cells = 0
+    all_bad_cells = 0
+    for spot in spots:
+        values = spot["values"]
+        cell_total = values[5] if len(values) > 5 else 0.0
+        cell_bad = values[6] if len(values) > 6 else 0.0
+        if cell_total > cell_bad:
+            good_cells += 1
+        elif cell_total > 0 and cell_total == cell_bad:
+            all_bad_cells += 1
     return {
         "lines": len(rows),
         "site_ids": len({row["site_id"] for row in rows}),
         "mr_weight": total,
         "bad_weight": bad,
         "bad_pct": (100.0 * bad / total) if total else 0.0,
+        "good_cells": good_cells,
+        "all_bad_cells": all_bad_cells,
         "rsrp": _weighted_stats([(row["rsrp"], row["weight"]) for row in rows]),
         "rsrq": _weighted_stats([(row["rsrq"], row["weight"]) for row in rows]),
         "distance": _weighted_stats(
@@ -372,7 +385,7 @@ def _bad_spots(store, rows, settings, project, scope, focus_geom):
         grouped[(row["run_id"], row["working_epsg"], ix, iy)].append(row)
 
     created_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    features = []
+    candidates = []
     for (run_id, epsg, ix, iy), group in grouped.items():
         bad_rows = [row for row in group if row["bad"]]
         bad_weight = sum(row["weight"] for row in bad_rows)
@@ -425,25 +438,59 @@ def _bad_spots(store, rows, settings, project, scope, focus_geom):
             [(row["distance_m"], row["weight"]) for row in bad_rows]
         )
 
-        first = group[0]
+        candidates.append(
+            {
+                "geometry": geometry,
+                "run_id": run_id,
+                "epsg": epsg,
+                "ix": ix,
+                "iy": iy,
+                "route_name": group[0]["route_name"],
+                "run_date": group[0]["run_date"],
+                "total_weight": total_weight,
+                "bad_weight": bad_weight,
+                "worst_rsrp": rsrp_stats["min"],
+                "worst_rsrq": rsrq_stats["min"],
+                "dominant": dominant,
+                "avg_distance": distance_stats["avg"],
+                "dominant_site": dominant_site,
+                "bad_trigger": bad_trigger,
+            }
+        )
+
+    run_bad_totals = defaultdict(float)
+    scope_bad_total = 0.0
+    for candidate in candidates:
+        run_bad_totals[candidate["run_id"]] += candidate["bad_weight"]
+        scope_bad_total += candidate["bad_weight"]
+
+    features = []
+    for candidate in candidates:
+        bad_weight = candidate["bad_weight"]
         values = [
-            run_id,
-            first["route_name"],
-            first["run_date"],
+            candidate["run_id"],
+            candidate["route_name"],
+            candidate["run_date"],
             scope,
             size,
-            total_weight,
+            candidate["total_weight"],
             bad_weight,
-            (100.0 * bad_weight / total_weight) if total_weight else 0.0,
-            rsrp_stats["min"],
-            rsrq_stats["min"],
-            dominant,
-            distance_stats["avg"],
+            (100.0 * bad_weight / candidate["total_weight"])
+            if candidate["total_weight"]
+            else 0.0,
+            candidate["worst_rsrp"],
+            candidate["worst_rsrq"],
+            candidate["dominant"],
+            candidate["avg_distance"],
             created_at,
-            dominant_site,
-            bad_trigger,
+            candidate["dominant_site"],
+            candidate["bad_trigger"],
+            (100.0 * bad_weight / run_bad_totals[candidate["run_id"]])
+            if run_bad_totals[candidate["run_id"]]
+            else 0.0,
+            (100.0 * bad_weight / scope_bad_total) if scope_bad_total else 0.0,
         ]
-        features.append({"geometry": geometry, "values": values})
+        features.append({"geometry": candidate["geometry"], "values": values})
 
     features.sort(
         key=lambda item: (
@@ -479,18 +526,18 @@ def analyse(
         focus_crs,
         selected_fids,
     )
-    result = {
+    bad_spots = (
+        _bad_spots(store, rows, config, project, scope, focus_geom)
+        if make_bad_spots
+        else []
+    )
+    return {
         "scope": scope,
         "settings": config,
-        "summary": _summary(rows),
+        "summary": _summary(rows, bad_spots),
         "rsrp_bins": _bin_rows(RSRP_BINS, rows, "rsrp"),
         "rsrq_bins": _bin_rows(RSRQ_BINS, rows, "rsrq"),
         "distance_bins": _bin_rows(DISTANCE_BINS, rows, "distance_m"),
         "cells": _dominant_cells(rows),
-        "bad_spots": [],
+        "bad_spots": bad_spots,
     }
-    if make_bad_spots:
-        result["bad_spots"] = _bad_spots(
-            store, rows, config, project, scope, focus_geom
-        )
-    return result

@@ -78,7 +78,7 @@ class HubLineProcessor:
     # ------------------------------------------------------------------
     # Main run
     # ------------------------------------------------------------------
-    def run(self, params: dict, progress_callback=None) -> dict:
+    def run(self, params: dict, progress_callback=None, progress_reporter=None) -> dict:
         site_layer = params["site_layer"]
         mr_layer = params["mr_layer"]
         route_geometry = params["route_geometry"]
@@ -89,6 +89,13 @@ class HubLineProcessor:
         buffer_unit = str(params["buffer_unit"] or "m")
         crs_mode = params.get("crs_mode", "Auto UTM")
         custom_epsg = params.get("custom_epsg", "")
+
+        if progress_reporter:
+            progress_reporter.report(
+                stage="Preparing CRS and buffer",
+                detail="{} · {} {}".format(route_name, buffer_value, buffer_unit),
+                force=True,
+            )
 
         created_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         run_date = datetime.now().strftime("%Y-%m-%d")
@@ -134,6 +141,14 @@ class HubLineProcessor:
         working_epsg = working_crs.authid() or "USER:custom"
         distance = to_crs_units(buffer_value, buffer_unit, working_crs)
         buffer_m = to_metres(buffer_value, buffer_unit)
+        if progress_reporter:
+            progress_reporter.report(
+                stage="Preparing CRS and buffer",
+                detail="{} · {} {} · buffer {:.3f} m".format(
+                    working_epsg, buffer_value, buffer_unit, buffer_m
+                ),
+                force=True,
+            )
 
         storage_crs = self.store.storage_crs
         self.store.set_storage_crs(storage_crs)
@@ -189,7 +204,16 @@ class HubLineProcessor:
 
         hubs = {}
         duplicate_hub_keys = 0
+        site_scanned = 0
         for site_feature in site_layer.getFeatures(site_request):
+            site_scanned += 1
+            if progress_reporter and site_scanned % 500 == 0:
+                progress_reporter.report(
+                    stage="Loading SITE hubs",
+                    detail="{:,} sites read · {:,} hubs built".format(
+                        site_scanned, len(hubs)
+                    ),
+                )
             point_4326 = make_point_geometry(
                 site_feature[site_lon_field], site_feature[site_lat_field]
             )
@@ -225,6 +249,15 @@ class HubLineProcessor:
                 if sector_field
                 else "",
             }
+
+        if progress_reporter:
+            progress_reporter.report(
+                stage="Loading SITE hubs",
+                detail="{:,} sites read · {:,} hubs built".format(
+                    site_scanned, len(hubs)
+                ),
+                force=True,
+            )
 
         if not hubs:
             raise ProcessingError("No usable SITE hub points were built.")
@@ -276,6 +309,13 @@ class HubLineProcessor:
             mr_scanned += 1
             if progress_callback and mr_scanned % 1000 == 0:
                 progress_callback()
+            if progress_reporter and mr_scanned % 1000 == 0:
+                progress_reporter.report(
+                    stage="Scanning MR candidates",
+                    detail="{:,} scanned · {:,} in corridor · {:,} lines".format(
+                        mr_scanned, mr_in_corridor, lines_created
+                    ),
+                )
 
             use_geo_transform = False
             if mr_has_point_geometry:
@@ -392,6 +432,21 @@ class HubLineProcessor:
                 )
                 mr_batch = []
                 hubline_batch = []
+                if progress_reporter:
+                    progress_reporter.report(
+                        stage="Writing scratch layers",
+                        detail="{:,} lines written".format(lines_created),
+                        value=lines_created,
+                    )
+
+        if progress_reporter:
+            progress_reporter.report(
+                stage="Scanning MR candidates",
+                detail="{:,} scanned · {:,} in corridor · {:,} lines".format(
+                    mr_scanned, mr_in_corridor, lines_created
+                ),
+                force=True,
+            )
 
         if hubline_batch:
             self.store.append_features(
@@ -400,6 +455,13 @@ class HubLineProcessor:
             self.store.append_features(
                 "HubLines", hubline_batch, progress_callback=progress_callback
             )
+            if progress_reporter:
+                progress_reporter.report(
+                    stage="Writing scratch layers",
+                    detail="{:,} lines written".format(lines_created),
+                    value=lines_created,
+                    force=True,
+                )
 
         corridor_storage = transform_geometry_with(corridor, transform_storage)
         corridor_feature = self.store.new_feature(
@@ -409,6 +471,12 @@ class HubLineProcessor:
         self.store.append_features(
             "Corridors", [corridor_feature], progress_callback=progress_callback
         )
+        if progress_reporter:
+            progress_reporter.report(
+                stage="Writing scratch layers",
+                detail="corridor written · {:,} lines".format(lines_created),
+                force=True,
+            )
 
         notes = []
         if unmatched_mr:
@@ -440,6 +508,12 @@ class HubLineProcessor:
             ]
         )
 
+        if progress_reporter:
+            progress_reporter.report(
+                stage="Finalizing run",
+                detail="run {} · {:,} lines".format(run_id, lines_created),
+                force=True,
+            )
         return {
             "run_id": run_id,
             "run_date": run_date,
@@ -456,7 +530,7 @@ class HubLineProcessor:
     # ------------------------------------------------------------------
     # Hotspot run
     # ------------------------------------------------------------------
-    def run_hotspot(self, params: dict, progress_callback=None) -> dict:
+    def run_hotspot(self, params: dict, progress_callback=None, progress_reporter=None) -> dict:
         """Create a hotspot circle and SITE-to-MR hub lines for MR inside it."""
         site_layer = params["site_layer"]
         mr_layer = params["mr_layer"]
@@ -468,6 +542,14 @@ class HubLineProcessor:
         buffer_unit = str(params["buffer_unit"] or "m")
         crs_mode = params.get("crs_mode", "Auto UTM")
         custom_epsg = params.get("custom_epsg", "")
+        if progress_reporter:
+            progress_reporter.report(
+                stage="Preparing CRS and buffer",
+                detail="{:.7f},{:.7f} · {} {}".format(
+                    hotspot_lat, hotspot_lon, buffer_value, buffer_unit
+                ),
+                force=True,
+            )
         site_cell_field = params["site_cell_field"]
         mr_cell_field = params["mr_cell_field"]
         site_id_field = params["site_id_field"]
@@ -516,6 +598,14 @@ class HubLineProcessor:
         working_epsg = working_crs.authid() or "USER:custom"
         distance = to_crs_units(buffer_value, buffer_unit, working_crs)
         buffer_m = to_metres(buffer_value, buffer_unit)
+        if progress_reporter:
+            progress_reporter.report(
+                stage="Preparing CRS and buffer",
+                detail="{} · {} {} · buffer {:.3f} m".format(
+                    working_epsg, buffer_value, buffer_unit, buffer_m
+                ),
+                force=True,
+            )
 
         storage_crs = self.store.storage_crs
         self.store.set_storage_crs(storage_crs)
@@ -563,7 +653,16 @@ class HubLineProcessor:
 
         hubs = {}
         duplicate_hub_keys = 0
+        site_scanned = 0
         for site_feature in site_layer.getFeatures(site_request):
+            site_scanned += 1
+            if progress_reporter and site_scanned % 500 == 0:
+                progress_reporter.report(
+                    stage="Loading SITE hubs",
+                    detail="{:,} sites read · {:,} hubs built".format(
+                        site_scanned, len(hubs)
+                    ),
+                )
             point_4326 = make_point_geometry(
                 site_feature[site_lon_field], site_feature[site_lat_field]
             )
@@ -599,6 +698,15 @@ class HubLineProcessor:
                 if sector_field
                 else "",
             }
+
+        if progress_reporter:
+            progress_reporter.report(
+                stage="Loading SITE hubs",
+                detail="{:,} sites read · {:,} hubs built".format(
+                    site_scanned, len(hubs)
+                ),
+                force=True,
+            )
 
         if not hubs:
             raise ProcessingError("No usable SITE hub points were built.")
@@ -642,6 +750,13 @@ class HubLineProcessor:
             mr_scanned += 1
             if progress_callback and mr_scanned % 1000 == 0:
                 progress_callback()
+            if progress_reporter and mr_scanned % 1000 == 0:
+                progress_reporter.report(
+                    stage="Scanning MR candidates",
+                    detail="{:,} scanned · {:,} in corridor · {:,} lines".format(
+                        mr_scanned, mr_in_corridor, lines_created
+                    ),
+                )
 
             use_geo_transform = False
             if mr_has_point_geometry:
@@ -755,6 +870,21 @@ class HubLineProcessor:
                 )
                 mr_batch = []
                 hubline_batch = []
+                if progress_reporter:
+                    progress_reporter.report(
+                        stage="Writing scratch layers",
+                        detail="{:,} lines written".format(lines_created),
+                        value=lines_created,
+                    )
+
+        if progress_reporter:
+            progress_reporter.report(
+                stage="Scanning MR candidates",
+                detail="{:,} scanned · {:,} in corridor · {:,} lines".format(
+                    mr_scanned, mr_in_corridor, lines_created
+                ),
+                force=True,
+            )
 
         if hubline_batch:
             self.store.append_features(
@@ -763,6 +893,13 @@ class HubLineProcessor:
             self.store.append_features(
                 "HubLines", hubline_batch, progress_callback=progress_callback
             )
+            if progress_reporter:
+                progress_reporter.report(
+                    stage="Writing scratch layers",
+                    detail="{:,} lines written".format(lines_created),
+                    value=lines_created,
+                    force=True,
+                )
 
         circle_storage = transform_geometry_with(circle, transform_storage)
         hotspot_feature = self.store.new_feature(
@@ -772,6 +909,12 @@ class HubLineProcessor:
         self.store.append_features(
             "Hotspots", [hotspot_feature], progress_callback=progress_callback
         )
+        if progress_reporter:
+            progress_reporter.report(
+                stage="Writing scratch layers",
+                detail="hotspot circle written · {:,} lines".format(lines_created),
+                force=True,
+            )
 
         notes = [
             "hotspot lat={}, lon={}; MR scanned={}".format(
@@ -807,6 +950,12 @@ class HubLineProcessor:
             ]
         )
 
+        if progress_reporter:
+            progress_reporter.report(
+                stage="Finalizing run",
+                detail="run {} · {:,} lines".format(run_id, lines_created),
+                force=True,
+            )
         return {
             "run_id": run_id,
             "run_date": run_date,

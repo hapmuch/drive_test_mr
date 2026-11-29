@@ -16,6 +16,7 @@ from .core.analysis import analyse, format_weight
 from .core.compat import CURSOR_WAIT, DOCK_WIDGET_AREA_RIGHT, QAction, is_deleted
 from .core.focus_tool import FocusAreaTool
 from .core.hotspot_tool import HotspotPickTool
+from .core.progress import ProgressReporter
 from .core.processor import HubLineProcessor
 from .core.route_tool import RouteCaptureTool
 from .core.scratch_store import ScratchStore, make_date_group
@@ -536,6 +537,9 @@ class DriveTestHubLinesPlugin:
         self._busy = True
         self.dock.set_busy(True)
         self.dock.log_message("Processing… please wait.")
+        self.dock.start_progress()
+        reporter = ProgressReporter(self.dock.set_progress)
+        reporter.report(stage="Preparing", detail="hotspot run", force=True)
         self.dock.repaint()
 
         canvas_frozen = self.canvas.isFrozen()
@@ -555,12 +559,19 @@ class DriveTestHubLinesPlugin:
             QApplication.processEvents()
 
             summary = self.processor.run_hotspot(
-                params, progress_callback=QApplication.processEvents
+                params,
+                progress_callback=QApplication.processEvents,
+                progress_reporter=reporter,
             )
             if cursor_set:
                 QApplication.restoreOverrideCursor()
                 cursor_set = False
 
+            reporter.report(
+                stage="Registering results and recalculating",
+                detail="hotspot run",
+                force=True,
+            )
             self._register_results(summary)
             QApplication.processEvents()
             self.dock.log_message(
@@ -583,6 +594,7 @@ class DriveTestHubLinesPlugin:
             if not canvas_frozen:
                 self.canvas.freeze(False)
                 self._schedule_refresh()
+            self.dock.end_progress()
             self._busy = False
             self.dock.set_busy(False)
             QApplication.processEvents()
@@ -614,6 +626,9 @@ class DriveTestHubLinesPlugin:
         self._busy = True
         self.dock.set_busy(True)
         self.dock.log_message("Processing… please wait.")
+        self.dock.start_progress()
+        reporter = ProgressReporter(self.dock.set_progress)
+        reporter.report(stage="Preparing", detail="route run", force=True)
         self.dock.repaint()
 
         # Suppress canvas redraws while layers are appended and registered.
@@ -643,13 +658,20 @@ class DriveTestHubLinesPlugin:
             # The core pumps the event queue periodically so Qt can repaint
             # the dock instead of appearing permanently unresponsive.
             summary = self.processor.run(
-                params, progress_callback=QApplication.processEvents
+                params,
+                progress_callback=QApplication.processEvents,
+                progress_reporter=reporter,
             )
 
             if cursor_set:
                 QApplication.restoreOverrideCursor()
                 cursor_set = False
 
+            reporter.report(
+                stage="Registering results and recalculating",
+                detail="route run",
+                force=True,
+            )
             self._register_results(summary)
             QApplication.processEvents()
             self.dock.log_message(
@@ -668,6 +690,7 @@ class DriveTestHubLinesPlugin:
             if not canvas_frozen:
                 self.canvas.freeze(False)
                 self._schedule_refresh()
+            self.dock.end_progress()
             self._busy = False
             self.dock.set_busy(False)
             QApplication.processEvents()

@@ -63,10 +63,12 @@ QGIS plugin that automates the manual workflow. Current version: **1.0.0**.
    - Defaults from the QML category ramps are embedded: bad means `RSRP < -110 dBm` or `RSRQ < -16 dB`; both thresholds can be edited.
    - **Distance display** is `Auto` (follows the buffer unit), `m / km`, or `yd / mi`. Distances are always stored in metres in `distance_m`; display switches from `m` to `km` at 1000 m and from `yd` to `mi` at 1760 yd.
    - Sub-tabs: **Summary** (weighted totals/averages), **Signals & distance** (RSRP/RSRQ ranges plus SITE-to-MR distance statistics and distance ranges), **Dominant cells** (per SITE ID and `mr_cell`), and **Bad spots** (20 m grid cells whose bad weight meets the minimum, with the dominant SITE ID and a **Bad trigger** of `RSRP`, `RSRQ`, or `RSRP & RSRQ`).
+   - Bad spots keeps the original columns and appends **Run share %** and **Scope share %** after **Avg distance**. **Run share %** is the cell's bad weight divided by the total bad weight of the same run in the current scope; **Scope share %** uses the total bad weight across the whole current scope. Both shares are recomputed from `mr_count`, not counted rows.
+   - Summary also reports **Cells with good MRs** and **Cells 100% bad**, counted from the same bad-spot grid cells shown in the current scope.
    - Every table column is sortable; numeric columns sort numerically even when they display units or percentages. Wide tables keep their own horizontal scrollbar; the outer Analysis panel does not add a second one, and its settings controls shrink with the dock instead of being clipped.
    - In **Signals & distance**, drag the vertical splitters to resize the RSRP, RSRQ, and distance sections.
    - RSRP/RSRQ range labels and signal value cells use the exact QML category colours from `RSRP Category MOCN_New Range.qml` and `RSRQ Category MOCN.qml`.
-   - **Export to Excel** writes all current tables to one `.xlsx` workbook, including the QML cell colours and a Settings/Scope sheet. A **Map** sheet embeds a snapshot of the current QGIS map canvas extent, with extent coordinates, CRS, and scale; the Drive Test dock is excluded from the image. If a focus area is active, the workbook contains the focused results only.
+   - **Export to Excel** writes all current tables to one `.xlsx` workbook, including the QML cell colours, the appended Bad spots columns, and a Settings/Scope sheet. A **Map** sheet embeds a snapshot of the current QGIS map canvas extent, with extent coordinates, CRS, and scale; the Drive Test dock is excluded from the image. If a focus area is active, the workbook contains the focused results only.
    - **Focus** draws a rectangle or polygon over the MR results, or optionally uses the current QGIS selection on `MR_Selected`. Drawing a focus area automatically recalculates all analysis tables. The previous map tool is restored when drawing finishes, when it is cancelled with Escape/right-click, or when the focus is cleared.
 
 ## Scratch result layers
@@ -81,7 +83,7 @@ Append-only memory layers with a fixed schema:
 | `Corridors` | One dissolved buffer polygon per route run |
 | `Hotspots` | One buffered circle polygon per hotspot run |
 | `RunLog` | Per-run counts, units, CRS, status, notes |
-| `BadSpots` | Recomputed bad-spot grid polygons from the latest analysis, including `site_id` and `bad_trigger` |
+| `BadSpots` | Recomputed bad-spot grid polygons from the latest analysis, including `site_id`, `bad_trigger`, `run_bad_share_pct`, and `scope_bad_share_pct` |
 | `FocusArea` | Current focus polygon, if one was drawn |
 
 There is no sidecar file. The scratch layers use the project CRS as their storage CRS and stay valid for all runs in the current QGIS session.
@@ -108,11 +110,19 @@ Drive test 27-Nov-2026
 
 ## Speed note
 
-For large MR layers the provider applies a rectangle filter before features are read, so a 4 GB point GeoPackage is not scanned just to find a 10 m corridor or hotspot circle. SITE polygon geometry is skipped entirely because hubs come from longitude/latitude fields. Transforms are built once, hub points are pre-projected once, and output features are appended in 1,000-feature batches instead of being accumulated in memory. The map canvas is frozen during writes and registration, then refreshed once. The dock panel shows `Processing… please wait.`, disables the run buttons, and pumps Qt events periodically.
+For large MR layers the provider applies a rectangle filter before features are read, so a 4 GB point GeoPackage is not scanned just to find a 10 m corridor or hotspot circle. SITE polygon geometry is skipped entirely because hubs come from longitude/latitude fields. Transforms are built once, hub points are pre-projected once, and output features are appended in 1,000-feature batches instead of being accumulated in memory. The map canvas is frozen during writes and registration, then refreshed once. The dock panel disables the run buttons, pumps Qt events periodically, and shows a progress strip with the current stage and live counts (for example `Scanning MR candidates · 1,000 scanned · 12 in corridor · 34 lines`). Updates are throttled so large runs stay responsive; progress is driven by counters already kept by the scan, with no extra `featureCount()` call.
 
 ## Validation
 
-`smoke_test_core.py` in this folder runs the core against `SITE DATA.csv` and `MR DATA.csv` headlessly using the same scratch store as the plugin. With a test route it produced 1,677 lines for a 500 m buffer and 623 more for a second 300 yd run, appended into one set of scratch layers with two `RunLog` rows. Live 10 m runs against the production data produced 70 and then 233 hub lines with zero unmatched MR points. Separate headless tests check the distance boundaries, weighted bad counts, MR-count exclusion, RSRP/RSRQ ranges, dominant cells, the 20 m bad-spot grid, focus filtering, SITE ID grouping, weighted distance statistics, QML cell colours, sortable columns, and Excel workbook export. No result files are created by the plugin.
+`smoke_test_core.py` in this folder runs the core against `SITE DATA.csv` and `MR DATA.csv` headlessly using the same scratch store as the plugin. With a test route it produced 1,677 lines for a 500 m buffer and 623 more for a second 300 yd run, appended into one set of scratch layers with two `RunLog` rows. Live 10 m runs against the production data produced 70 and then 233 hub lines with zero unmatched MR points.
+
+The curated headless suite lives in `tests/` and is run from the repository root with:
+
+```powershell
+& "C:\Program Files\QGIS 3.44.15\bin\python-qgis-ltr.bat" run_tests.py
+```
+
+It uses only in-memory layers; the Excel test writes to a temporary directory and cleans up. Coverage includes distance boundaries, weighted bad counts, MR-count exclusion, RSRP/RSRQ ranges, dominant cells, the 20 m bad-spot grid, the appended share columns, focus filtering, SITE ID grouping, weighted distance statistics, QML cell colours, sortable columns, Excel workbook export, field-refresh preservation, route naming, hotspot runs, and the throttled progress reporter / dock strip. No result files are created by the plugin or the tests.
 
 ## QGIS 4 compatibility
 

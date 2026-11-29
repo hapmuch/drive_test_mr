@@ -18,6 +18,7 @@ from qgis.PyQt.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -83,8 +84,29 @@ class HubLinesDockWidget(QDockWidget):
         self.setAllowedAreas(DOCK_ALLOWED_SIDES)
         self.setMinimumWidth(360)
 
+        self.progress_widget = QWidget()
+        progress_layout = QHBoxLayout(self.progress_widget)
+        progress_layout.setContentsMargins(8, 6, 8, 0)
+        progress_layout.setSpacing(6)
+        self.progress_label = QLabel("Working…")
+        self.progress_label.setSizePolicy(
+            QSizePolicy(SIZE_POLICY_IGNORED, SIZE_POLICY_FIXED)
+        )
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.setFixedWidth(110)
+        progress_layout.addWidget(self.progress_label, 1)
+        progress_layout.addWidget(self.progress_bar)
+        self.progress_widget.setVisible(False)
+
         self.tabs = QTabWidget()
-        self.setWidget(self.tabs)
+        root_widget = QWidget()
+        root_layout = QVBoxLayout(root_widget)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+        root_layout.addWidget(self.progress_widget)
+        root_layout.addWidget(self.tabs, 1)
+        self.setWidget(root_widget)
 
         self.capture_container = QWidget()
         self.scroll = QScrollArea()
@@ -454,6 +476,8 @@ class HubLinesDockWidget(QDockWidget):
                 "Worst RSRQ",
                 "Dominant cell",
                 "Avg distance",
+                "Run share %",
+                "Scope share %",
             ]
         )
         bad_layout.addWidget(self.bad_table)
@@ -646,6 +670,39 @@ class HubLinesDockWidget(QDockWidget):
         self._busy = bool(busy)
         self._apply_button_state()
 
+    def start_progress(self):
+        """Show the run progress strip in an indeterminate state."""
+        self.progress_label.setText("Working…")
+        self.progress_bar.setRange(0, 0)
+        self.progress_widget.setVisible(True)
+
+    def set_progress(self, stage=None, detail="", value=None, maximum=None):
+        """Update the progress label and bar from a ProgressReporter event."""
+        parts = [str(stage)] if stage else []
+        if detail:
+            parts.append(str(detail))
+        self.progress_label.setText(" · ".join(parts) or "Working…")
+
+        try:
+            limit = None if maximum is None else int(maximum)
+        except (TypeError, ValueError):
+            limit = None
+        if limit is None or limit <= 0:
+            self.progress_bar.setRange(0, 0)
+            return
+
+        try:
+            current = 0 if value is None else int(value)
+        except (TypeError, ValueError):
+            current = 0
+        self.progress_bar.setRange(0, limit)
+        self.progress_bar.setValue(min(max(0, current), limit))
+
+    def end_progress(self):
+        """Hide the progress strip after a run finishes or fails."""
+        self.progress_widget.setVisible(False)
+        self.progress_bar.setRange(0, 0)
+
     def _apply_button_state(self):
         available = not self._busy
         route_idle = available and not self._capturing and not self._picking_hotspot
@@ -809,6 +866,18 @@ class HubLinesDockWidget(QDockWidget):
                 None,
             ),
             (
+                "Cells with good MRs",
+                summary.get("good_cells", 0),
+                summary.get("good_cells", 0),
+                None,
+            ),
+            (
+                "Cells 100% bad",
+                summary.get("all_bad_cells", 0),
+                summary.get("all_bad_cells", 0),
+                None,
+            ),
+            (
                 "RSRP avg (dBm)",
                 stat_text(rsrp),
                 rsrp.get("avg"),
@@ -950,6 +1019,12 @@ class HubLinesDockWidget(QDockWidget):
                     "--" if spot[9] is None else "{:.0f}".format(spot[9]),
                     spot[10],
                     format_distance(spot[11], display),
+                    "{:.1f}%".format(spot[15])
+                    if len(spot) > 15 and spot[15] is not None
+                    else "--",
+                    "{:.1f}%".format(spot[16])
+                    if len(spot) > 16 and spot[16] is not None
+                    else "--",
                 )
             )
             bad_values[(index, 0)] = spot[0]
@@ -959,6 +1034,10 @@ class HubLinesDockWidget(QDockWidget):
             bad_values[(index, 7)] = spot[8]
             bad_values[(index, 8)] = spot[9]
             bad_values[(index, 10)] = spot[11]
+            if len(spot) > 15:
+                bad_values[(index, 11)] = spot[15]
+            if len(spot) > 16:
+                bad_values[(index, 12)] = spot[16]
             bad_colors[(index, 7)] = category_color("rsrp", spot[8])
             bad_colors[(index, 8)] = category_color("rsrq", spot[9])
         self._fill_rows(self.bad_table, bad_rows, bad_values, bad_colors)

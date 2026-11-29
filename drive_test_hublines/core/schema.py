@@ -113,6 +113,8 @@ SCHEMAS = {
             ("created_at", FIELD_STRING),
             ("site_id", FIELD_STRING),
             ("bad_trigger", FIELD_STRING),
+            ("run_bad_share_pct", FIELD_DOUBLE),
+            ("scope_bad_share_pct", FIELD_DOUBLE),
         ],
     },
     "FocusArea": {
