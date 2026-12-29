@@ -3,6 +3,8 @@
 QGIS plugin that turns ad hoc drive-test routes or hotspot coordinates into
 SITE-to-MR hub lines. Version **1.0.0**.
 
+📄 [User and Technical Guide (DOCX)](docs/Drive_Test_Link_Tools_User_and_Technical_Guide.docx)
+
 1. Draw an ad hoc route (with panning mid-capture), or pick/type a hotspot coordinate.
 2. Buffer it by a user-supplied width in **metres or yards**.
 3. Select MR points intersecting the corridor or circle.
